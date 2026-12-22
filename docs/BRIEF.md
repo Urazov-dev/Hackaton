@@ -1,3 +1,42 @@
+# Current PR #2 repair specification — Lumi's Forest
+
+This repair updates the existing open draft PR #2 on `game/01a29e50-bbdb-76dd-8364-95a64468c207-v2`. Its published repair base is `34af77df0e3b46a68c8c9879a9c50be01441cc2e`. The earlier instruction to create a new branch or PR is superseded. Implementation commits locally on top of this base; independent verification and publishing happen later. No merge, deployment or submission is authorized.
+
+- Calibration recovery must be possible without reloading after a failed point, exhausted repeats, camera/model error, skip/fallback, and from the adult panel during play. Full restart clears collection and validation samples, candidate and committed centers, smoothing, stale signal and dwell; it reacquires the local camera/model cleanly. Point repeat remains a separate action with at most two repeats per point. No failed result becomes successful.
+- Show the observed failure in plain English and a specific action: face not detected → adjust framing and soft light; insufficient stable measurements → hold eyes on the highlighted target; overlapping or unordered zones → look at each highlighted target and repeat or restart; validation mismatch → repeat the check or restart; camera/model unavailable → check access or local files and restart. Never infer a hardware diagnosis. Mouse, touch and keyboard accessible Restart calibration, Repeat this point where applicable, Skip for now, Use touch / mouse and Use one button are available independently of gaze. A highlighted target and settling instruction precede valid-sample progress. Passing all three collection and validation points shows confirmation and a center-zone trial selection.
+- The supplied background remains exact. Five tree coordinates in the 1344×756 source image anchor the scene, hit regions and hero destination through one aspect-preserving transform. Large target cards sit over or near these trees. Bear follows Lumi along the path to the selected tree; a receiving light and calm reaction appear before the next round. Travel is at least 300 ms, with reduced-motion behavior.
+- The curriculum includes original recognizable apples, pears, mushrooms and flowers alongside geometric shapes. Objects have large outlined target regions separate from fruit baked into the background. Correct color-and-shape selection, continuous English learning, pictograms, local-only speech, no loss, 3000–8000 ms dwell, 2/3 targets, privacy and memory-only counts remain mandatory.
+- Verify restart through failure and exhaustion, skip → play → recalibrate, anchor geometry and travel, repeated object rounds, before/during/after selection screenshots, failed calibration screenshots, local-only browser traffic, unit tests, build and clean exact head. Physical-camera accuracy, 30 human attempts, camera-on FPS and real-device behavior remain unverified until hardware testing.
+
+# Previous v2 specification — Lumi's Forest
+
+This section supersedes conflicting details in the historical v1 plan below. PR #1 is merged; v2 starts from main `97bbfb4dea309eabc523314696d84e09b3f450a8` on `game/01a29e50-bbdb-76dd-8364-95a64468c207-v2`. The product remains TypeScript, Vite and Phaser 3. Do not push from the implementation stage, merge, or deploy. A later publisher may open one new draft PR. The historical v1 spend of $7.49 is separate from the new $8 / 90 minute window; no spending is inferred here.
+
+## Current learning loop
+
+- Every child-facing word, task, instruction and setting is English. Give Bear the requested **color and shape**. The curriculum includes circle, square, triangle, star, oval and diamond with red, blue, yellow, green and purple. Shape, color and answer position must vary without an immediate repeat. Two-target rounds alternate whether the distractor differs by shape or color; three-target rounds include both. No free-tap arbitrary shape mode.
+- Rounds continue until an adult exits. There is no final, failure, score or penalty screen. A first wrong choice gently shakes and highlights the answer; a second leaves only the answer. Help repeats the pictogram, then highlights, then advances without action. Automatic actions are counted separately and never labelled independent success.
+- Adult controls can pause, resume, change source and settings, or exit to setup. Counts for rounds, independent, helped, automatic, wrong, hints and selections live in memory only. Settings alone are in `localStorage`.
+- Pointer hover and gaze dwell default to 3000 ms and can be set to 3000–8000 ms. Readiness appears after 1000 ms; selection cooldown is at least 1200 ms. New target, task, lost signal and mode switch clear dwell progress. Touch may choose immediately, subject to cooldown. One button scans targets.
+- The game uses only a `localService` English speechSynthesis voice if available. Otherwise every task remains understandable through a large original shape-and-color pictogram. No network voice.
+
+## Camera and calibration
+
+- Show English preparation before permission: eye-level camera, face in frame, soft light, look with eyes at a large target and keep the head still. Explain local-only processing. No camera preview is needed; any future preview must remain in memory after consent.
+- Check secure context and getUserMedia before requesting camera. Load the bundled Face Landmarker model and WASM locally. Detect errors are visible with fallback. Show local camera, face, measurement quality, zone and calibration-step states. Never record, upload, or retain frames.
+- Collect unique fresh good frames at large left, center and right targets. Each point uses 1.5 seconds to move gaze and about 3 seconds of valid measurements, with a separate three-point validation pass. Ignore missing face, stale/duplicate frames, invalid geometry, unstable values and strong head movement. Show valid-sample progress.
+- Preliminary fixture-based checks require at least 30 collection frames, within-point standard deviation no more than 0.055 in normalized eye-width units, and adjacent center separation at least 0.12. Centers must be monotonic in either one normal or one mirrored direction. Validation requires at least 20 fresh frames per point, standard deviation no more than 0.055, mean within 0.07 of the candidate center, and at least 85% correctly classified. Install centers atomically only after all three checks pass. These thresholds are **not physically validated**.
+- Calibration collection and validation are planned for about 25–40 seconds after preparation, deliberately replacing the v1 20-second cap. Each step has a wall-time limit and at most two repeats. Skip and fallback are always available; skipping is never shown as success. Signal loss clears raw state, smoothing and dwell. Hysteresis reduces zone chatter; no old signal may carry across loss.
+- Physical camera accuracy, 30 human attempts, camera-enabled 30 FPS and real device behavior are unverified until a person tests them. Synthetic landmarks and headless fake-camera tests are integration checks only.
+
+## Scene, privacy and delivery
+
+- Use the exact user-supplied `public/assets/background.jpeg` obtained through Knowledge slug `chat-f1d18c7c-ab0e-405c-8094-b751bf75f471` (factory `kms`). It is a 1344×756, 698145-byte night forest. Keep aspect ratio with cover or letterbox; never stretch or crop interactive targets. Characters and interactive items sit above it. Embedded stars/fireflies stay static. Maintain calm backing/outlines and a visible dwell ring, with target widths at least 20% and gaps at least 5% on desktop, tablet and narrow viewports. Reduced-motion and calm settings remain.
+- Bundle the image, model and WASM locally in `dist/`; no CDN, external runtime request, analytics, account or advertising. Keep video and session statistics out of storage. Record exact provenance and hashes in `ASSETS.md`.
+- Required checks: `npm ci`, `npm run build`, `npm test`, browser checks for camera failure and fallback, English silent play, multiple rounds, responsive screenshots, console errors, local-only network, and independent verification of exact head and clean checkout. Preserve original source files and commits as repository history.
+
+## Historical v1 plan (superseded where it conflicts)
+
 # Светлячок — спецификация демо
 
 ## Статус и границы

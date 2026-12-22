@@ -1,200 +1,342 @@
 import Phaser from 'phaser';
-import {GameEngine} from './core/engine';
+import {GameEngine,colors,parseItem,type Shape,type Color} from './core/engine';
 import {targetFeedback} from './core/feedback';
 import {instructionSvg} from './core/instruction';
-import {DwellInput, SwitchInput} from './core/input';
-import {defaults, loadSettings, normalizeSettings, saveSettings, type Profile, type Settings} from './core/settings';
+import {TREE_ANCHORS,choiceRects,journeyPosition,sceneTransform,sourcePoint,targetRectAt,treePoint,type Point} from './core/layout';
+import {DwellInput,SwitchInput} from './core/input';
+import {defaults,loadSettings,normalizeSettings,saveSettings,type Profile,type Settings,type Source} from './core/settings';
 import {strings} from './core/strings';
-import {GazeTracker} from './gaze';
+import {CalibrationFlow,GazeTracker,type Observation} from './gaze';
 import './style.css';
 
-const root = document.querySelector<HTMLDivElement>('#app')!;
-root.innerHTML = `<div id="game"></div><div id="ui"></div>`;
-const ui = document.querySelector<HTMLDivElement>('#ui')!;
-const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
-let initialProfile: Profile = 'learning';
-try { if (JSON.parse(localStorage.getItem('svetlyachok-settings') || '{}').profile === 'movement') initialProfile = 'movement'; } catch { /* ignore corrupt settings */ }
-let settings: Settings = loadSettings(initialProfile, reducedMotion);
-let engine: GameEngine | null = null;
-let gaze: GazeTracker | null = null;
-let input: DwellInput | SwitchInput = new DwellInput('pointer', 1000);
-let hoverChoice: string | null = null;
-let lostFace = false;
-let panelOpen = false;
-let cornerStart = 0;
-let spokenIndex = -1;
-let lastRepeatStage = 0;
-let activeScene: ForestScene | null = null;
-const now = () => performance.now();
-const profileLabel = (p: Profile) => p === 'movement' ? 'Движение' : 'Обучение';
-function useInput(): void { input = settings.source === 'switch' ? new SwitchInput(1800 / settings.speed) : new DwellInput(settings.source, settings.dwellMs); hoverChoice = null; }
-function speak(text: string): void {
-  if (!('speechSynthesis' in window) || settings.volume === 0) return;
-  const voice = speechSynthesis.getVoices().find(v => v.lang.toLowerCase().startsWith('ru') && v.localService);
-  if (!voice) return;
-  speechSynthesis.cancel(); const utterance = new SpeechSynthesisUtterance(text); utterance.voice = voice; utterance.lang = 'ru-RU'; utterance.volume = settings.volume; utterance.rate = 0.85; speechSynthesis.speak(utterance);
+const root=document.querySelector<HTMLDivElement>('#app')!;
+root.innerHTML='<div id="game"></div><div id="ui"></div>';
+const ui=document.querySelector<HTMLDivElement>('#ui')!;
+const now=()=>performance.now();
+const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
+let initialProfile:Profile='learning';
+try {if(JSON.parse(localStorage.getItem('svetlyachok-settings')||'{}').profile==='movement')initialProfile='movement';}catch{/* ignore invalid settings */}
+let settings:Settings=loadSettings(initialProfile,reduced);
+let engine:GameEngine|null=null;
+let input:DwellInput|SwitchInput=new DwellInput('pointer',settings.dwellMs);
+let gaze:GazeTracker|null=null;
+let calibration:CalibrationFlow|null=null;
+let calibrationTrial:DwellInput|null=null,trialSelected=false,cameraRequest=0;
+let lastObservation:Observation|null=null;
+let mode:'setup'|'camera-prep'|'camera-loading'|'calibration'|'camera-error'|'playing'|'paused'='setup';
+let panelOpen=false,hoverChoice:string|null=null,lostFace=false,cornerDown=0,lastTaskId='',lastHint=0,lastCalKey='',lastCalUi=0;
+const zoneName=(zone:number|null)=>zone===null?'None':['Left','Center','Right'][zone];
+const itemText=()=>engine?strings.instruction(engine.task.request.color,engine.task.request.shape):'';
+function speak(text:string):void {
+  if(!('speechSynthesis'in window)||settings.volume===0)return;
+  const voice=speechSynthesis.getVoices().find(v=>v.localService&&v.lang.toLowerCase().startsWith('en'));
+  if(!voice)return;
+  speechSynthesis.cancel();const utterance=new SpeechSynthesisUtterance(text);
+  utterance.voice=voice;utterance.lang=voice.lang;utterance.volume=settings.volume;utterance.rate=0.85;speechSynthesis.speak(utterance);
 }
-function taskText(): string { return !engine ? '' : engine.task.kind === 'lamp' ? strings.lamp : strings[engine.task.answer as 'red'|'blue'|'yellow']; }
-function renderSetup(): void {
-  panelOpen = false; engine = null; gaze?.stop(); gaze = null; spokenIndex = -1;
-  ui.innerHTML = `<section class="overlay setup"><h1>✨ ${strings.title}</h1><p>Помоги Луми вернуть свет в лес. Выбирай большие картинки — мишка пойдёт за ним сам.</p><h2>Настройка взрослого</h2><label>Профиль <select id="profile"><option value="learning">Обучение</option><option value="movement">Движение</option></select></label><p class="small">Обучение: касание, две цели, ранние подсказки. Движение: взгляд, три цели, одна кнопка как запасной ввод.</p><button id="start">${strings.start}</button><p class="small">Взгляд экспериментален. Камера включается только после отдельного согласия. Esc открывает панель взрослого.</p></section>`;
-  const profile = ui.querySelector<HTMLSelectElement>('#profile')!;
-  profile.value = settings.profile;
-  profile.onchange = () => { settings = loadSettings(profile.value as Profile, matchMedia('(prefers-reduced-motion: reduce)').matches); };
-  ui.querySelector<HTMLButtonElement>('#start')!.onclick = () => startGame();
+function useInput():void {input=settings.source==='switch'?new SwitchInput(2200/settings.speed):new DwellInput(settings.source,settings.dwellMs);input.reset(now());hoverChoice=null;}
+function renderSetup():void {
+  cameraRequest++;gaze?.stop();gaze=null;calibration=null;calibrationTrial=null;lastObservation=null;engine=null;mode='setup';panelOpen=false;lostFace=false;lastTaskId='';
+  ui.innerHTML=`<section class="overlay setup"><h1>✨ ${strings.title}</h1><p>Help Bear learn shapes and colors with Lumi. There is no score or losing.</p><h2>Adult setup</h2><label>Profile <select id="profile"><option value="learning">Learning: touch or mouse</option><option value="movement">Movement: experimental gaze</option></select></label><p class="small">Learning starts with two targets and earlier help. Movement starts with three targets and offers one-button fallback.</p><button id="start">Start learning</button><p class="small">Gaze needs separate camera permission. Press Esc during play to pause and open adult settings.</p></section>`;
+  const profile=ui.querySelector<HTMLSelectElement>('#profile')!;profile.value=settings.profile;
+  profile.onchange=()=>{settings=loadSettings(profile.value as Profile,reduced);};
+  ui.querySelector<HTMLButtonElement>('#start')!.onclick=()=>{saveSettings(settings);if(settings.source==='gaze')showGazePrep();else enterPlay();};
 }
-async function startGame(): Promise<void> {
-  engine = new GameEngine(settings, now()); saveSettings(settings); useInput(); spokenIndex = -1; lastRepeatStage = 0;
-  ui.innerHTML = `<div id="adult-corner" title="Удерживайте 3 секунды, чтобы открыть панель взрослого">⚙</div><div id="caption" aria-live="polite"></div><div id="face-warning" hidden>${strings.noFace} <button id="fallback">Одна кнопка</button></div><button id="switch-button" hidden aria-label="Выбрать подсвеченную цель">Выбрать</button>`;
-  const corner = ui.querySelector<HTMLElement>('#adult-corner')!;
-  corner.onpointerdown = () => { cornerStart = now(); }; corner.onpointerup = () => { if (now() - cornerStart >= 3000) openPanel(); cornerStart = 0; };
-  ui.querySelector<HTMLButtonElement>('#switch-button')!.onclick = selectSwitch;
-  ui.querySelector<HTMLButtonElement>('#fallback')!.onclick = () => { settings.source = 'switch'; saveSettings(settings); gaze?.stop(); gaze = null; lostFace = false; useInput(); syncHud(); };
-  if (settings.source === 'gaze') await beginGaze();
-  syncHud();
+function createHud():void {
+  ui.innerHTML=`<button id="adult-corner" aria-label="Open adult settings" title="Hold for 3 seconds">⚙</button><div id="caption" aria-live="polite"></div><div id="gaze-diagnostics" hidden></div><div id="face-warning" hidden><span id="face-message"></span><div><button id="use-pointer">Use touch</button><button id="use-switch">Use one button</button></div></div><button id="switch-button" hidden aria-label="Choose highlighted target">Choose</button>`;
+  const corner=ui.querySelector<HTMLButtonElement>('#adult-corner')!;
+  corner.onpointerdown=()=>{cornerDown=now();};corner.onpointerup=()=>{if(now()-cornerDown>=3000)openPanel();cornerDown=0;};
+  ui.querySelector<HTMLButtonElement>('#switch-button')!.onclick=selectSwitch;
+  ui.querySelector<HTMLButtonElement>('#use-pointer')!.onclick=()=>switchSource('pointer');
+  ui.querySelector<HTMLButtonElement>('#use-switch')!.onclick=()=>switchSource('switch');
 }
-function syncHud(): void {
-  document.body.classList.toggle('calm-mode', settings.calm);
-  const switchButton = ui.querySelector<HTMLButtonElement>('#switch-button'); if (switchButton) switchButton.hidden = settings.source !== 'switch';
-  const faceWarning = ui.querySelector<HTMLElement>('#face-warning'); if (faceWarning) faceWarning.hidden = !lostFace;
-  const caption = ui.querySelector<HTMLElement>('#caption');
-  if (caption && engine) {
-    if (engine.phase === 'finished') { caption.textContent = strings.finish; delete caption.dataset.taskId; }
-    else if (caption.dataset.taskId !== engine.task.id) {
-      caption.innerHTML = `${instructionSvg(engine.task)}<span class="instruction-text">${taskText()}</span>`;
-      caption.dataset.taskId = engine.task.id;
-    }
+function enterPlay():void {
+  document.querySelector('.gaze-overlay')?.remove();
+  if(!engine){engine=new GameEngine(settings,now(),Date.now());createHud();lastTaskId='';}
+  else engine.resume(now());
+  mode='playing';useInput();syncHud();
+}
+function switchSource(source:Source):void {
+  if(source!=='gaze'){cameraRequest++;gaze?.stop();gaze=null;calibration=null;calibrationTrial=null;lastObservation=null;lostFace=false;}
+  settings.source=source;saveSettings(settings);enterPlay();
+}
+function syncHud():void {
+  document.body.classList.toggle('calm-mode',settings.calm);
+  const button=ui.querySelector<HTMLButtonElement>('#switch-button');if(button)button.hidden=settings.source!=='switch';
+  const warning=ui.querySelector<HTMLElement>('#face-warning');if(warning)warning.hidden=!lostFace;
+  const message=ui.querySelector<HTMLElement>('#face-message');if(message)message.textContent=lastObservation?.quality==='error'?lastObservation.message:strings.noFace;
+  const diagnostics=ui.querySelector<HTMLElement>('#gaze-diagnostics');
+  if(diagnostics){diagnostics.hidden=settings.source!=='gaze';if(settings.source==='gaze')diagnostics.textContent=`Camera: ${gaze?.state??'off'} · Face: ${lastObservation?.face?'visible':'not visible'} · Measurement: ${lastObservation?.quality??'waiting'} · Zone: ${zoneName(lastObservation?.zone??null)}`;}
+  const caption=ui.querySelector<HTMLElement>('#caption');
+  if(caption&&engine&&caption.dataset.taskId!==engine.task.id){caption.innerHTML=`${instructionSvg(engine.task)}<span class="instruction-text">${itemText()}</span>`;caption.dataset.taskId=engine.task.id;}
+}
+function remindInstruction():void {
+  const caption=ui.querySelector<HTMLElement>('#caption');if(!caption)return;
+  caption.classList.remove('instruction-remind');void caption.offsetWidth;caption.classList.add('instruction-remind');
+  window.setTimeout(()=>caption.classList.remove('instruction-remind'),850);
+}
+function selectChoice(choice:string,t:number):void {
+  if(!engine||mode!=='playing')return;
+  engine.select(choice,t);if(engine.phase==='transition')input.reset(t);
+}
+function selectSwitch():void {
+  if(!engine||mode!=='playing'||!(input instanceof SwitchInput))return;
+  const choices=engine.visibleChoices,choice=choices[input.index%choices.length],t=now();
+  if(input.activate(choice,t))selectChoice(choice,t);
+}
+function statsHtml():string {
+  const s=engine?.stats;if(!s)return '';
+  return `<p class="small">Rounds: ${s.rounds} · Independent: ${s.independent} · Helped: ${s.helped} · Automatic: ${s.automatic}<br>Wrong choices: ${s.wrong} · Hints: ${s.hints} · Choices: ${s.selections}</p>`;
+}
+function openPanel():void {
+  if(!engine||panelOpen||mode!=='playing')return;
+  panelOpen=true;engine.pause(now());mode='paused';input.reset(now());
+  const panel=document.createElement('section');panel.id='panel';panel.className='overlay panel';
+  panel.innerHTML=`<h2>Adult pause and settings</h2><p>Learning is paused. Session counts stay in memory only.</p>${statsHtml()}<label>Input <select id="source"><option value="pointer">Touch / mouse</option><option value="switch">One button</option><option value="gaze">Gaze (experimental)</option></select></label><label>Dwell <output id="dwell-value"></output><input id="dwell" type="range" min="3000" max="8000" step="250"></label><label>Targets <select id="count"><option value="2">2</option><option value="3">3</option></select></label><label>Speed <input id="speed" type="range" min="0.5" max="1.5" step="0.1"></label><label>Volume <input id="volume" type="range" min="0" max="1" step="0.1"></label><label><input id="calm" type="checkbox"> Calm mode</label><div class="actions"><button id="resume">Resume</button><button id="recalibrate">Restart calibration</button><button id="exit">Exit to setup</button></div>`;
+  ui.append(panel);const q=<T extends HTMLElement>(s:string)=>panel.querySelector<T>(s)!;
+  q<HTMLSelectElement>('#source').value=settings.source;q<HTMLInputElement>('#dwell').value=String(settings.dwellMs);q<HTMLOutputElement>('#dwell-value').value=`${settings.dwellMs} ms`;
+  q<HTMLSelectElement>('#count').value=String(settings.targetCount);q<HTMLInputElement>('#speed').value=String(settings.speed);q<HTMLInputElement>('#volume').value=String(settings.volume);q<HTMLInputElement>('#calm').checked=settings.calm;
+  q<HTMLInputElement>('#dwell').oninput=()=>{q<HTMLOutputElement>('#dwell-value').value=`${q<HTMLInputElement>('#dwell').value} ms`;};
+  q<HTMLButtonElement>('#resume').onclick=()=>{
+    const oldSource=settings.source;
+    settings=normalizeSettings({source:q<HTMLSelectElement>('#source').value as Source,dwellMs:Number(q<HTMLInputElement>('#dwell').value),targetCount:Number(q<HTMLSelectElement>('#count').value) as 2|3,speed:Number(q<HTMLInputElement>('#speed').value),volume:Number(q<HTMLInputElement>('#volume').value),calm:q<HTMLInputElement>('#calm').checked},settings.profile,reduced);
+    saveSettings(settings);engine?.updateSettings(settings);panel.remove();panelOpen=false;
+    if(oldSource==='gaze'&&settings.source!=='gaze'){gaze?.stop();gaze=null;}
+    if(settings.source==='gaze'&&(!gaze||gaze.state!=='ready'))showGazePrep();else enterPlay();
+  };
+  q<HTMLButtonElement>('#exit').onclick=()=>{engine?.exit(now());panel.remove();renderSetup();};
+  q<HTMLButtonElement>('#recalibrate').onclick=()=>{panel.remove();panelOpen=false;restartCalibration();};
+}
+function fallbackButtons():string {return `<div class="actions"><button data-fallback="pointer">Use touch / mouse</button><button data-fallback="switch">Use one button</button><button id="skip-gaze">Skip for now</button></div>`;}
+function bindFallback(panel:HTMLElement):void {
+  panel.querySelectorAll<HTMLButtonElement>('[data-fallback]').forEach(b=>b.onclick=()=>switchSource(b.dataset.fallback as Source));
+  panel.querySelector<HTMLButtonElement>('#skip-gaze')?.addEventListener('click',()=>{calibration?.skip();switchSource('switch');});
+}
+function prepPicture():string {return `<svg viewBox="0 0 360 125" role="img" aria-label="Face in camera frame, eyes toward a large target" class="prep-picture"><rect x="18" y="10" width="155" height="105" rx="15" fill="none" stroke="#c8dcb9" stroke-width="5"/><circle cx="95" cy="60" r="31" fill="#b5835d"/><circle cx="84" cy="57" r="4" fill="#203b37"/><circle cx="106" cy="57" r="4" fill="#203b37"/><path d="M190 62 H245 M245 62 L231 50 M245 62 L231 74" fill="none" stroke="#ffe59c" stroke-width="6" stroke-linecap="round"/><circle cx="302" cy="62" r="32" fill="#ffe59c"/></svg>`;}
+function showGazePrep():void {
+  ui.querySelector('#gaze-overlay')?.remove();mode='camera-prep';calibration=null;calibrationTrial=null;trialSelected=false;input.reset(now());
+  const panel=document.createElement('section');panel.className='overlay gaze-overlay';panel.id='gaze-overlay';
+  const issue=GazeTracker.preflight();
+  panel.innerHTML=`<h2>Get ready for gaze</h2>${prepPicture()}<p>Place the camera at eye level. Keep your face in the frame. Use soft light. Look with your eyes at the large target; keep your head still.</p><p class="small">${strings.privacy} No video preview is shown or saved. Calibration takes about 25–40 seconds and then checks all three zones.</p><div class="gaze-status">Camera: ${issue?'unavailable':'off'} · Face: unknown · Measurement: waiting · Zone: unvalidated</div>${issue?`<p class="notice">${issue} Check camera access, then restart calibration.</p>`:'<button id="start-camera">Continue to camera</button>'}<button id="restart-calibration">Restart calibration</button>${fallbackButtons()}`;
+  ui.append(panel);bindFallback(panel);
+  panel.querySelector<HTMLButtonElement>('#restart-calibration')!.onclick=restartCalibration;
+  panel.querySelector<HTMLButtonElement>('#start-camera')?.addEventListener('click',()=>void requestCamera(panel));
+}
+function restartCalibration():void {
+  cameraRequest++;gaze?.stop();gaze=null;calibration=null;calibrationTrial=null;lastObservation=null;lostFace=false;input.reset(now());
+  if(engine)engine.pause(now());
+  showGazePrep();
+}
+async function requestCamera(panel:HTMLElement):Promise<void> {
+  const request=++cameraRequest;
+  mode='camera-loading';panel.innerHTML=`<h2>Camera setup</h2><p id="camera-progress">Requesting camera permission…</p><div id="camera-diagnostics" class="gaze-status">Camera: requesting · Face: unknown · Measurement: waiting · Zone: unvalidated</div><button id="restart-calibration">Restart calibration</button>${fallbackButtons()}`;bindFallback(panel);
+  panel.querySelector<HTMLButtonElement>('#restart-calibration')!.onclick=restartCalibration;
+  gaze?.stop();const tracker=new GazeTracker();gaze=tracker;
+  const statusTimer=window.setInterval(()=>{
+    if(!panel.isConnected||mode!=='camera-loading'||request!==cameraRequest){clearInterval(statusTimer);return;}
+    const status=tracker.state;
+    panel.querySelector<HTMLElement>('#camera-progress')!.textContent=status==='loading'?'Loading bundled model and WASM…':'Waiting for camera permission…';
+    panel.querySelector<HTMLElement>('#camera-diagnostics')!.textContent=`Camera: ${status} · Face: unknown · Measurement: waiting · Zone: unvalidated`;
+  },100);
+  try {
+    await tracker.start();
+    clearInterval(statusTimer);
+    if(request!==cameraRequest||!panel.isConnected||mode!=='camera-loading'){tracker.stop();return;}
+    calibration=new CalibrationFlow(now());calibrationTrial=null;trialSelected=false;lastCalKey='';mode='calibration';updateCalibrationUi(now(),true);
+  } catch(error) {
+    clearInterval(statusTimer);
+    if(request!==cameraRequest||!panel.isConnected)return;
+    const detail=error instanceof Error?error.message:String(error);
+    showCameraError(detail);
   }
 }
-function remindInstruction(): void {
-  const caption = ui.querySelector<HTMLElement>('#caption');
-  if (!caption) return;
-  caption.classList.remove('instruction-remind');
-  void caption.offsetWidth;
-  caption.classList.add('instruction-remind');
-  window.setTimeout(() => caption.classList.remove('instruction-remind'), 850);
+function showCameraError(message:string):void {
+  lastObservation=gaze?.pipeline.failure(now(),message)??null;
+  let panel=ui.querySelector<HTMLElement>('#gaze-overlay');
+  if(!panel){panel=document.createElement('section');panel.className='overlay gaze-overlay';panel.id='gaze-overlay';ui.append(panel);}
+  engine?.pause(now());input.reset(now());mode='camera-error';
+  const observed=/Local model or WASM/.test(message)?'The local gaze model or WASM is unavailable. Check the installed files and restart calibration.':/Camera|camera/.test(message)?'Camera is unavailable. Check permission and camera access, then restart calibration.':'Face detection stopped. Restart calibration or use another input.';
+  panel.innerHTML=`<h2>Gaze is unavailable</h2><p class="notice">${escapeHtml(observed)}</p><p class="small">${escapeHtml(message)}</p><div class="gaze-status">Camera: error · Face: unknown · Measurement: error · Zone: unvalidated · Step: stopped</div><button id="restart-calibration">Restart calibration</button>${fallbackButtons()}`;
+  bindFallback(panel);panel.querySelector<HTMLButtonElement>('#restart-calibration')!.onclick=restartCalibration;
 }
-function selectSwitch(): void { if (!engine || engine.phase !== 'playing' || !(input instanceof SwitchInput)) return; const choices = engine.visibleChoices; engine.select(choices[input.index % choices.length], now()); }
-function openPanel(): void {
-  if (!engine || panelOpen) return; panelOpen = true;
-  const panel = document.createElement('section'); panel.id = 'panel'; panel.className = 'overlay panel';
-  panel.innerHTML = `<h2>Панель взрослого</h2><label>Ввод <select id="source"><option value="pointer">Касание / мышь</option><option value="switch">Одна кнопка</option><option value="gaze">Взгляд (экспериментально)</option></select></label><label>Удержание: <output id="dwell-value"></output><input id="dwell" type="range" min="500" max="3000" step="100"></label><label>Число целей <select id="count"><option value="2">2</option><option value="3">3</option></select></label><label>Скорость <input id="speed" type="range" min="0.5" max="1.5" step="0.1"></label><label>Громкость <input id="volume" type="range" min="0" max="1" step="0.1"></label><label><input id="calm" type="checkbox"> Спокойный режим</label><div class="actions"><button id="close">Продолжить</button><button id="restart">Новая игра</button></div><p class="small">Панель можно открыть клавишей Esc или удержанием ⚙ 3 секунды.</p>`;
-  ui.append(panel);
-  const q = <T extends HTMLElement>(s: string) => panel.querySelector<T>(s)!;
-  q<HTMLSelectElement>('#source').value = settings.source; q<HTMLInputElement>('#dwell').value = String(settings.dwellMs); q<HTMLOutputElement>('#dwell-value').value = `${settings.dwellMs} мс`;
-  q<HTMLSelectElement>('#count').value = String(settings.targetCount); q<HTMLInputElement>('#speed').value = String(settings.speed); q<HTMLInputElement>('#volume').value = String(settings.volume); q<HTMLInputElement>('#calm').checked = settings.calm;
-  q<HTMLInputElement>('#dwell').oninput = () => { q<HTMLOutputElement>('#dwell-value').value = `${q<HTMLInputElement>('#dwell').value} мс`; };
-  q<HTMLButtonElement>('#close').onclick = async () => {
-    const previous = settings.source;
-    settings = normalizeSettings({source: q<HTMLSelectElement>('#source').value as Settings['source'], dwellMs: Number(q<HTMLInputElement>('#dwell').value), targetCount: Number(q<HTMLSelectElement>('#count').value) as 2|3, speed: Number(q<HTMLInputElement>('#speed').value), volume: Number(q<HTMLInputElement>('#volume').value), calm: q<HTMLInputElement>('#calm').checked}, settings.profile);
-    saveSettings(settings); if (engine) { engine.settings = settings; if (engine.phase === 'playing') engine.visibleChoices = engine.wrongThisTask >= 2 ? [engine.task.answer] : settings.targetCount === 2 ? engine.task.choices.filter(c => c === engine!.task.answer || c === engine!.task.choices.find(x => x !== engine!.task.answer)) : [...engine.task.choices]; }
-    panel.remove(); panelOpen = false; if (previous === 'gaze' && settings.source !== 'gaze') { gaze?.stop(); gaze = null; lostFace = false; }
-    useInput(); if (settings.source === 'gaze' && !gaze) await beginGaze(); syncHud();
-  };
-  q<HTMLButtonElement>('#restart').onclick = () => renderSetup();
-}
-async function beginGaze(): Promise<void> {
-  const consent = document.createElement('section'); consent.className = 'overlay consent';
-  consent.innerHTML = `<h2>Взгляд — экспериментально</h2><p>${strings.gazePrivacy}</p><button id="allow">Включить камеру</button><button id="skip">Без камеры</button>`; ui.append(consent);
-  const fallback = () => { settings.source = 'switch'; saveSettings(settings); useInput(); consent.remove(); resumeFromOnboarding(); syncHud(); };
-  consent.querySelector<HTMLButtonElement>('#skip')!.onclick = fallback;
-  consent.querySelector<HTMLButtonElement>('#allow')!.onclick = async () => {
-    consent.innerHTML = '<p>Подключаем камеру…</p>';
-    try { gaze = new GazeTracker(); await gaze.start(); consent.remove(); await calibrate(); }
-    catch { gaze?.stop(); gaze = null; fallback(); }
-  };
-}
-function resumeFromOnboarding(): void { if (engine) { engine.taskStarted = now(); engine.stats.startedAt = engine.taskStarted; } }
-async function calibrate(): Promise<void> {
-  if (!gaze) return;
-  const box = document.createElement('section'); box.className = 'overlay calibration'; ui.append(box);
-  let stage = 0; let started = now(); const names = ['слева', 'в центре', 'справа'];
-  const draw = () => { box.innerHTML = `<h2>Калибровка взгляда</h2><p>Посмотрите на Луми ${names[stage]}.</p><div class="cal-target" style="left:${[15,45,75][stage]}%">✨</div><button id="retry">Повторить</button><button id="skip">Пропустить</button>`; box.querySelector<HTMLButtonElement>('#skip')!.onclick = () => { box.remove(); resumeFromOnboarding(); }; box.querySelector<HTMLButtonElement>('#retry')!.onclick = () => { stage = 0; started = now(); gaze?.resetCalibration(); draw(); }; };
-  const timer = window.setInterval(() => {
-    if (!box.isConnected) { clearInterval(timer); return; }
-    gaze?.update(now()); gaze?.sample(stage);
-    if (now() - started >= 20000) { box.remove(); resumeFromOnboarding(); clearInterval(timer); return; }
-    if (now() - started >= (stage + 1) * 5000) {
-      if (stage < 2) { stage++; draw(); }
-      else { const success = gaze?.finishCalibration(); box.remove(); resumeFromOnboarding(); clearInterval(timer); if (!success) { gaze?.stop(); gaze = null; settings.source = 'switch'; useInput(); syncHud(); } }
-    }
-  }, 100);
+function escapeHtml(value:string):string {return value.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));}
+function updateCalibrationUi(t:number,force=false):void {
+  if(!calibration||!gaze)return;
+  if(!force&&t-lastCalUi<100)return;lastCalUi=t;
+  const panel=ui.querySelector<HTMLElement>('#gaze-overlay');if(!panel)return;
+  const flow=calibration,key=`${flow.phase}-${flow.step}-${flow.retries}`;
+  if(force||key!==lastCalKey){
+    lastCalKey=key;
+    const headline=flow.phase==='collect'?'Collect gaze measurements':flow.phase==='validate'?'Check each gaze zone':flow.phase==='complete'?'Gaze check complete':'Measurement needs attention';
+    const targets=flow.phase==='collect'||flow.phase==='validate'||flow.phase==='complete'?`<div class="calibration-targets">${['LEFT','CENTER','RIGHT'].map((name,i)=>`<div class="calibration-target ${i===(flow.phase==='complete'?1:flow.step)?'active':''}" data-zone="${i}"><span class="target-orb">✦</span><span>${name}</span></div>`).join('')}</div>`:'';
+    panel.innerHTML=`<h2>${headline}</h2><p id="cal-message"></p>${targets}<div class="progress-track"><div id="cal-progress"></div></div><p id="cal-count" class="small"></p><div id="cal-diagnostics" class="gaze-status"></div><div class="actions">${flow.phase==='complete'?'<button id="use-gaze">Start learning with gaze</button>':''}${flow.canRetry?'<button id="retry-step">Repeat this point</button>':''}<button id="restart-calibration">Restart calibration</button></div>${fallbackButtons()}<p class="small">Skip for now uses another input. It never counts as a successful calibration.</p>`;
+    bindFallback(panel);
+    panel.querySelector<HTMLButtonElement>('#restart-calibration')!.onclick=restartCalibration;
+    panel.querySelector<HTMLButtonElement>('#retry-step')?.addEventListener('click',()=>{flow.retry(now());gaze?.resetSignal();updateCalibrationUi(now(),true);});
+    panel.querySelector<HTMLButtonElement>('#use-gaze')?.addEventListener('click',()=>{try{gaze?.commitCalibration(flow);switchSource('gaze');}catch(error){showCameraError(String(error));}});
+    if(flow.phase==='complete'){gaze.commitCalibration(flow);calibrationTrial=new DwellInput('gaze',settings.dwellMs);calibrationTrial.reset(t);trialSelected=false;}
+  }
+  panel.querySelector<HTMLElement>('#cal-message')!.textContent=flow.phase==='complete'
+    ?`All three gaze zones passed collection and validation. Trial: look at CENTER until the selection progress fills. ${trialSelected?'Center selected in the trial.':'You may also start learning now.'}`
+    :flow.phase==='failed'&& !flow.canRetry?`${flow.message} Point repeats are used up. Restart calibration from the beginning or use another input.`
+    :flow.message;
+  const progress=panel.querySelector<HTMLElement>('#cal-progress')!;progress.style.width=`${Math.round((flow.phase==='complete'?(trialSelected?1:calibrationTrial?.progress()??0):flow.progress)*100)}%`;
+  panel.querySelector<HTMLElement>('#cal-count')!.textContent=flow.phase==='complete'?`Trial selection: ${trialSelected?'complete':`${Math.round((calibrationTrial?.progress()??0)*100)}% dwell`}`
+    :flow.phase==='collect'||flow.phase==='validate'?`${flow.targetName}: ${flow.settlingAt(t)?'Settle your eyes on the highlighted target, then measurement begins.':`${Math.round(flow.progress*100)}% stable valid time · ${flow.sampleCount} unique frames`} · ${flow.retries}/2 repeats used`:'';
+  const obs=lastObservation,zone=flow.provisionalZone(obs?.raw??null);
+  panel.querySelector<HTMLElement>('#cal-diagnostics')!.textContent=`Camera: ${gaze.state} · Face: ${obs?.face?'visible':'not visible'} · Measurement: ${obs?.quality??'waiting'} · Zone: ${zone===null?'unvalidated':`${zoneName(zone)} (provisional)`} · Step: ${flow.phase} ${flow.targetName}`;
 }
 class ForestScene extends Phaser.Scene {
-  private art!: Phaser.GameObjects.Graphics; private labels: Phaser.GameObjects.Text[] = []; private pointerX = -1; private pointerY = -1; private lastTask = -1; private lastHint = -1;
-  constructor() { super('forest'); }
-  create(): void {
-    activeScene = this; this.art = this.add.graphics();
-    for (let i = 0; i < 5; i++) this.labels.push(this.add.text(0,0,'',{fontFamily:'Arial, sans-serif',fontSize:'30px',color:'#f9f8e9',align:'center'}).setOrigin(0.5));
-    this.input.on('pointermove', (p: Phaser.Input.Pointer) => { this.pointerX = p.x; this.pointerY = p.y; });
-    this.input.on('pointerdown', (p: Phaser.Input.Pointer) => { if (!engine || settings.source !== 'pointer' || panelOpen || !p.wasTouch || !(input instanceof DwellInput)) return; const choice = this.choiceAt(p.x,p.y); if (choice && input.activate(choice,now())) engine.select(choice, now()); });
-    this.input.on('gameout', () => { this.pointerX = -1; this.pointerY = -1; });
+  private art!:Phaser.GameObjects.Graphics;private bg!:Phaser.GameObjects.Image;private labels:Phaser.GameObjects.Text[]=[];private pointerX=-1;private pointerY=-1;private lastWidth=0;private lastHeight=0;
+  private heroSource:Point={x:90,y:620};private journey:{taskId:string;from:Point;to:Point;tree:number;start:number}|null=null;
+  constructor(){super('forest');}
+  preload():void {this.load.image('forest','/assets/background.jpeg');}
+  create():void {
+    this.bg=this.add.image(0,0,'forest').setDepth(-1);this.art=this.add.graphics();
+    for(let i=0;i<3;i++)this.labels.push(this.add.text(0,0,'',{fontFamily:'Arial, sans-serif',fontSize:'24px',color:'#fff9df',align:'center'}).setOrigin(0.5));
+    this.input.on('pointermove',(p:Phaser.Input.Pointer)=>{this.pointerX=p.x;this.pointerY=p.y;});
+    this.input.on('pointerdown',(p:Phaser.Input.Pointer)=>{if(mode!=='playing'||settings.source!=='pointer'||!p.wasTouch||!(input instanceof DwellInput))return;const choice=this.choiceAt(p.x,p.y),t=now();if(choice&&input.activate(choice,t))selectChoice(choice,t);});
+    this.input.on('gameout',()=>{this.pointerX=-1;this.pointerY=-1;input.reset(now());});
   }
-  private choiceAt(x: number, y: number): string | null {
-    if (!engine || engine.phase !== 'playing') return null; const w = this.scale.width, h = this.scale.height, choices = engine.visibleChoices; const boxW = w * (choices.length === 2 ? 0.30 : 0.24), gap = w * (choices.length === 2 ? 0.12 : 0.07), total = choices.length * boxW + (choices.length - 1) * gap, left = (w-total)/2;
-    if (y < h*0.51 || y > h*0.85) return null;
-    for (let i=0;i<choices.length;i++) if (x >= left + i*(boxW+gap) && x <= left+i*(boxW+gap)+boxW) return choices[i];
-    return null;
+  private layout(count:number){return choiceRects(this.scale.width,this.scale.height,count,engine?.index??0);}
+  private choiceAt(x:number,y:number):string|null {
+    if(!engine||engine.phase!=='playing')return null;
+    const choices=engine.visibleChoices,l=this.layout(choices.length).map((r,i)=>({...r,x:r.x+targetFeedback(engine!,choices[i],now()).shakeX}));
+    const index=targetRectAt(x,y,l);return index===null?null:choices[index];
   }
-  update(): void {
-    const t = now(); if (engine && !document.querySelector('.consent,.calibration')) {
+  update():void {
+    const t=now();
+    if(mode==='calibration'&&gaze&&calibration){
+      lastObservation=gaze.read(t);
+      if(lastObservation.quality==='error'){showCameraError(lastObservation.message);}
+      else{
+        calibration.feed(lastObservation,t);
+        if(calibration.phase==='complete'&&calibrationTrial&&!trialSelected){
+          const choice=lastObservation.quality==='good'&&lastObservation.zone===1?'center':null;
+          if(choice&&calibrationTrial.hover(choice,t))trialSelected=true;
+          else if(!choice)calibrationTrial.reset(t);
+        }
+        updateCalibrationUi(t);
+      }
+    }
+    if(mode==='playing'&&engine){
       engine.tick(t);
-      if (engine.phase === 'playing' && engine.index !== this.lastTask) { this.lastTask = engine.index; this.lastHint = 0; spokenIndex = engine.index; speak(taskText()); syncHud(); }
-      if (engine.phase === 'playing' && engine.hintStage !== this.lastHint) { if (engine.hintStage === 1) { if (spokenIndex === engine.index) speak(taskText()); remindInstruction(); } this.lastHint = engine.hintStage; }
-      if (engine.phase === 'finished' && this.lastTask !== -2) { this.lastTask = -2; syncHud(); showFinal(); }
-      if (engine.phase === 'playing' && !panelOpen) {
-        if (settings.source === 'pointer' && input instanceof DwellInput) { hoverChoice = this.choiceAt(this.pointerX,this.pointerY); const selected = input.hover(hoverChoice,t); if (selected) engine.select(selected,t); }
-        if (settings.source === 'switch' && input instanceof SwitchInput) input.hover(null,t);
-        if (settings.source === 'gaze' && gaze && input instanceof DwellInput) {
-          const state = gaze.update(t); const wasLost = lostFace; lostFace = !state.faceVisible; const choice = state.zone === null ? null : engine.visibleChoices[Math.min(state.zone,engine.visibleChoices.length-1)];
-          hoverChoice = choice; const selected = input.hover(choice,t); if (selected) engine.select(selected,t); if (wasLost !== lostFace) syncHud();
+      if(engine.phase==='transition'&&this.journey?.taskId!==engine.task.id){
+        const slot=engine.visibleChoices.indexOf(engine.task.answer),rect=this.layout(engine.visibleChoices.length)[slot];
+        if(rect)this.journey={taskId:engine.task.id,from:{...this.heroSource},to:{x:TREE_ANCHORS[rect.tree].x,y:TREE_ANCHORS[rect.tree].pathY},tree:rect.tree,start:t};
+      }
+      if(engine.task.id!==lastTaskId){lastTaskId=engine.task.id;lastHint=0;input.reset(t);hoverChoice=null;syncHud();speak(itemText());}
+      if(engine.phase==='playing'&&engine.hintStage!==lastHint){if(engine.hintStage===1){speak(itemText());remindInstruction();}lastHint=engine.hintStage;}
+      if(engine.phase==='playing'){
+        if(settings.source==='pointer'&&input instanceof DwellInput){hoverChoice=this.choiceAt(this.pointerX,this.pointerY);const selected=input.hover(hoverChoice,t);if(selected)selectChoice(selected,t);}
+        else if(settings.source==='switch'&&input instanceof SwitchInput)input.hover(null,t);
+        else if(settings.source==='gaze'&&gaze&&input instanceof DwellInput){
+          lastObservation=gaze.read(t);
+          if(lastObservation.quality==='error'){input.reset(t);lostFace=true;syncHud();showCameraError(lastObservation.message);}
+          else {
+            const oldLost=lostFace;lostFace=gaze.faceLostFor(t)>2000;
+            const zone=lastObservation.zone,choice=lastObservation.quality==='good'&&zone!==null?(engine.visibleChoices.length===1?(zone===1?engine.visibleChoices[0]:null):engine.visibleChoices.length===2?(zone===0?engine.visibleChoices[0]:zone===2?engine.visibleChoices[1]:null):engine.visibleChoices[zone]??null):null;
+            hoverChoice=choice;
+            if(choice){const selected=input.hover(choice,t);if(selected)selectChoice(selected,t);}else input.reset(t);
+            if(oldLost!==lostFace||lastObservation.fresh)syncHud();
+          }
         }
       }
     }
     this.draw(t);
   }
-  private draw(t: number): void {
-    const g = this.art, w = this.scale.width, h = this.scale.height; g.clear();
-    const calm = settings.calm; g.fillGradientStyle(calm ? 0x1d3433:0x173c46, calm ? 0x1d3433:0x173c46,0x31504a,0x31504a).fillRect(0,0,w,h);
-    g.fillStyle(calm ? 0x385a4d:0x256044).fillEllipse(w/2,h*0.92,w*1.3,h*0.42);
-    for (let i=0;i<7;i++) { const x=w*(i+0.3)/7; g.fillStyle(0x1b4038).fillRect(x,h*0.16,w*0.025,h*0.6); g.fillStyle(calm?0x31594c:0x26714b).fillCircle(x,h*0.21,w*0.065); }
-    const lit = engine ? Math.min(engine.index,5) : 0;
-    for (let i=0;i<5;i++) {
-      const x=w*(i+1)/6; g.lineStyle(3,0x73594a).lineBetween(x,h*0.36,x,h*0.47); g.fillStyle(i<lit ? 0xffdc6b:0x8b8d72).fillCircle(x,h*0.48,w*0.017);
-      if (i<lit) { const ay=h*0.30; g.fillStyle(i%2?0x9b8b73:0xb38662).fillCircle(x,ay,w*0.024).fillCircle(x-w*0.017,ay-w*0.017,w*0.01).fillCircle(x+w*0.017,ay-w*0.017,w*0.01); g.fillStyle(0x203b35).fillCircle(x-w*0.008,ay,w*0.0025).fillCircle(x+w*0.008,ay,w*0.0025); if (engine?.phase==='finished') { const wave=calm?0:Math.sin(t/600)*h*0.015; g.lineStyle(3,0xb38662).lineBetween(x+w*0.018,ay+h*0.02,x+w*0.038,ay-h*0.008+wave); } }
+  private draw(t:number):void {
+    const g=this.art,w=this.scale.width,h=this.scale.height;g.clear();
+    if(w!==this.lastWidth||h!==this.lastHeight){this.lastWidth=w;this.lastHeight=h;this.bg.setPosition(w/2,h/2).setScale(sceneTransform(w,h).scale);}
+    for(const label of this.labels)label.setVisible(false);
+    if(engine&&engine.phase==='playing'&&mode==='playing'){
+      const choices=engine.visibleChoices,rects=this.layout(choices.length);
+      choices.forEach((choice,i)=>{
+        const rect=rects[i],feedback=targetFeedback(engine!,choice,t),x=rect.x+feedback.shakeX,y=rect.y;
+        const selected=(settings.source==='switch'&&input instanceof SwitchInput&&i===input.index%choices.length)||hoverChoice===choice;
+        // Each card sits over its own tree canopy, with an outline separating it from baked-in fruit.
+        g.fillStyle(feedback.highlight?0x685e34:selected?0x295a50:0x173b39,0.95).fillRoundedRect(x,y,rect.width,rect.height,18);
+        g.lineStyle(feedback.highlight?6:4,feedback.highlight?0xffe49d:0xe5efda).strokeRoundedRect(x,y,rect.width,rect.height,18);
+        const item=parseItem(choice),cx=x+rect.width/2,cy=y+rect.height*0.44,r=Math.min(rect.width,rect.height)*0.24;
+        g.lineStyle(2,0xffe9a6,0.7).strokeCircle(cx,cy,r*1.43);
+        this.drawShape(g,item.shape,item.color,cx,cy,r);
+        this.labels[i].setText(`${item.color} ${item.shape}`).setFontSize(Math.max(12,Math.min(25,w*0.024))).setWordWrapWidth(rect.width-8).setPosition(cx,y+rect.height*0.84).setVisible(true);
+        if(selected&&input instanceof DwellInput){
+          if(input.ready())g.fillStyle(0xffe69e).fillCircle(cx,y+rect.height*0.1,Math.max(4,w*0.005));
+          if(input.progress()>0)g.lineStyle(7,0xffe69e).beginPath().arc(cx,cy,r*1.57,-Math.PI/2,-Math.PI/2+Math.PI*2*input.progress()).strokePath();
+        }
+      });
     }
-    const lumiX=w*(0.18+Math.min(engine?.index??0,9)*0.065), lumiY=h*(0.40+(calm||lostFace?0:Math.sin(t/800)*0.012));
-    g.fillStyle(0xffe99b,0.22).fillCircle(lumiX,lumiY,w*0.045); g.fillStyle(0xffde69).fillCircle(lumiX,lumiY,w*0.018);
-    g.fillStyle(0x986642).fillEllipse(lumiX-w*0.08,h*0.73,w*0.11,h*0.14).fillCircle(lumiX-w*0.08,h*0.64,w*0.052); g.fillCircle(lumiX-w*0.115,h*0.6,w*0.018).fillCircle(lumiX-w*0.045,h*0.6,w*0.018);
-    for (const label of this.labels) label.setVisible(false);
-    if (!engine) return;
-    if (engine.phase === 'finished') { this.labels[0].setText('✨ Лес снова светится! ✨').setPosition(w/2,h*0.45).setVisible(true); return; }
-    if (engine.phase !== 'playing') return;
-    const choices = engine.visibleChoices, boxW=w*(choices.length===2?0.30:0.24), gap=w*(choices.length===2?0.12:0.07), total=choices.length*boxW+(choices.length-1)*gap, left=(w-total)/2, y=h*0.55, boxH=h*0.26;
-    choices.forEach((choice,i) => {
-      const feedback=targetFeedback(engine!,choice,t), x=left+i*(boxW+gap)+feedback.shakeX, highlighted=feedback.highlight, selected=(settings.source==='switch' && input instanceof SwitchInput && i===input.index%choices.length)||hoverChoice===choice;
-      g.fillStyle(highlighted?0x726c35:selected?0x416966:0x294e4b).fillRoundedRect(x,y,boxW,boxH,24);
-      g.lineStyle(highlighted?6:3,highlighted?0xffe58c:0xb5cfb4).strokeRoundedRect(x,y,boxW,boxH,24);
-      const cx=x+boxW/2, cy=y+boxH*0.46, r=Math.min(boxW,boxH)*0.22;
-      if (choice==='lamp') { g.fillStyle(0xffd671).fillCircle(cx,cy,r); g.fillStyle(0x8c6347).fillRect(cx-r*0.55,cy+r*0.5,r*1.1,r*0.3); }
-      else if (choice==='leaf') { g.fillStyle(0x8aba78).fillEllipse(cx,cy,r*1.6,r*0.9); }
-      else if (choice==='star'||choice==='yellow') { g.fillStyle(0xffd967).fillPoints(this.star(cx,cy,r),true); }
-      else if (choice==='red') { g.fillStyle(0xea8177).fillCircle(cx,cy,r); g.fillStyle(0x8bbb78).fillEllipse(cx+r*0.3,cy-r*0.9,r*0.6,r*0.28); }
-      else { g.fillStyle(0x83b9dc).fillCircle(cx,cy,r); }
-      const names: Record<string,string>={lamp:'Фонарь',leaf:'Лист',star:'Звезда',red:'Яблоко',blue:'Круг',yellow:'Звезда'};
-      this.labels[i].setText(names[choice]).setFontSize(Math.max(16,Math.min(30,w*0.027))).setPosition(cx,y+boxH*0.83).setVisible(true);
-      if (selected && input instanceof DwellInput && input.progress()>0) g.lineStyle(7,0xffe69e).beginPath().arc(cx,cy,r*1.45,-Math.PI/2,-Math.PI/2+Math.PI*2*input.progress()).strokePath();
-    });
+    if(this.journey){
+      const duration=reduced||settings.calm?350:550,elapsed=t-this.journey.start;
+      if(elapsed>=duration){this.heroSource={...this.journey.to};if(engine?.phase!=='transition')this.journey=null;}
+      else this.heroSource=journeyPosition(this.journey.from,this.journey.to,elapsed,duration);
+      if(engine?.phase==='transition'&&this.journey){
+        const item=engine.task.request,target=treePoint(w,h,this.journey.tree,'canopy');
+        const glow=elapsed>=duration;
+        g.fillStyle(0x173b39,0.95).fillCircle(target.x,target.y,Math.max(24,sceneTransform(w,h).scale*45));
+        g.lineStyle(glow?6:3,0xffe49d).strokeCircle(target.x,target.y,Math.max(24,sceneTransform(w,h).scale*45));
+        this.drawShape(g,item.shape,item.color,target.x,target.y,Math.max(13,sceneTransform(w,h).scale*23));
+        if(glow){g.fillStyle(0xffe49d,0.3).fillCircle(target.x,target.y,Math.max(30,sceneTransform(w,h).scale*55));}
+      }
+    }
+    this.drawHeroes(g,w,h,t);
   }
-  private star(x:number,y:number,r:number): Phaser.Types.Math.Vector2Like[] { const points=[]; for(let i=0;i<10;i++){const a=-Math.PI/2+i*Math.PI/5,rad=i%2?r*0.48:r;points.push({x:x+Math.cos(a)*rad,y:y+Math.sin(a)*rad});} return points; }
+  private drawHeroes(g:Phaser.GameObjects.Graphics,w:number,h:number,t:number):void {
+    const p=sourcePoint(w,h,this.heroSource.x,this.heroSource.y),scale=sceneTransform(w,h).scale;
+    const r=Math.max(12,scale*25),still=settings.calm||reduced||lostFace;
+    // Bear's body and feet stay on the path; the whole figure follows the selected tree.
+    g.fillStyle(0x523c2d,0.45).fillEllipse(p.x,p.y+5,r*2.6,r*.45);
+    g.fillStyle(0x9a6846).fillEllipse(p.x,p.y-r*.45,r*1.75,r*1.8);
+    g.fillStyle(0xb5835d).fillCircle(p.x,p.y-r*1.5,r*.9).fillCircle(p.x-r*.65,p.y-r*2.12,r*.34).fillCircle(p.x+r*.65,p.y-r*2.12,r*.34);
+    g.fillStyle(0x203b37).fillCircle(p.x-r*.3,p.y-r*1.55,r*.1).fillCircle(p.x+r*.3,p.y-r*1.55,r*.1);
+    g.fillStyle(0xeed0a7).fillEllipse(p.x,p.y-r*1.12,r*.54,r*.35);
+    g.fillStyle(0x9a6846).fillEllipse(p.x-r*.55,p.y+r*.05,r*.55,r*.35).fillEllipse(p.x+r*.55,p.y+r*.05,r*.55,r*.35);
+    let lx=p.x+r*1.75,ly=p.y-r*2.9+(still?0:Math.sin(t/850)*Math.max(1,scale*3));
+    if(this.journey&&engine?.phase==='transition'){
+      const destination=treePoint(w,h,this.journey.tree,'canopy');
+      const flight=journeyPosition({x:sourcePoint(w,h,this.journey.from.x,this.journey.from.y).x+r*1.75,y:sourcePoint(w,h,this.journey.from.x,this.journey.from.y).y-r*2.9},destination,t-this.journey.start,Math.max(300,(reduced||settings.calm?350:550)*.82));
+      lx=flight.x;ly=flight.y;
+    }
+    g.fillStyle(0xffe99b,0.35).fillCircle(lx,ly,r*.9);g.fillStyle(0xffe076).fillCircle(lx,ly,r*.34);
+  }
+  private drawShape(g:Phaser.GameObjects.Graphics,shape:Shape,color:Color,x:number,y:number,r:number):void {
+    g.fillStyle(Phaser.Display.Color.HexStringToColor(colors[color]).color);g.lineStyle(3,0xfff7df);
+    if(shape==='circle'){g.fillCircle(x,y,r);g.strokeCircle(x,y,r);}
+    else if(shape==='square'){g.fillRoundedRect(x-r,y-r,r*2,r*2,4);g.strokeRoundedRect(x-r,y-r,r*2,r*2,4);}
+    else if(shape==='oval'){g.fillEllipse(x,y,r*2.4,r*1.45);g.strokeEllipse(x,y,r*2.4,r*1.45);}
+    else if(shape==='apple'){
+      g.fillCircle(x-r*.42,y-r*.08,r*.68).fillCircle(x+r*.42,y-r*.08,r*.68).fillEllipse(x,y+r*.31,r*1.75,r*1.35);
+      g.lineStyle(3,0xfff7df).strokeEllipse(x,y+r*.13,r*2.02,r*1.92);
+      g.lineStyle(4,0x725037).lineBetween(x,y-r*.75,x+r*.1,y-r*1.28);
+      g.fillStyle(0x77bc78).fillEllipse(x+r*.47,y-r*1.04,r*.7,r*.34);
+    }
+    else if(shape==='pear'){
+      g.fillEllipse(x,y+r*.35,r*1.7,r*1.5).fillEllipse(x,y-r*.38,r*1.03,r*1.36);
+      g.lineStyle(3,0xfff7df).strokeEllipse(x,y+r*.25,r*1.85,r*1.7);
+      g.lineStyle(4,0x725037).lineBetween(x,y-r*.91,x+r*.1,y-r*1.35);
+      g.fillStyle(0x77bc78).fillEllipse(x+r*.45,y-r*1.1,r*.65,r*.3);
+    }
+    else if(shape==='mushroom'){
+      g.fillStyle(0xf4dfc2).fillRoundedRect(x-r*.34,y-r*.03,r*.68,r*1.13,5);
+      g.fillStyle(Phaser.Display.Color.HexStringToColor(colors[color]).color).fillEllipse(x,y-r*.24,r*2.1,r*1.35);
+      g.lineStyle(3,0xfff7df).strokeEllipse(x,y-r*.24,r*2.1,r*1.35);
+      g.fillStyle(0xfff7df).fillCircle(x-r*.33,y-r*.52,r*.12).fillCircle(x+r*.4,y-r*.37,r*.15);
+    }
+    else if(shape==='flower'){
+      g.lineStyle(4,0x77bc78).lineBetween(x,y+r*.1,x,y+r*1.25);
+      for(let i=0;i<5;i++){const a=i*Math.PI*2/5-Math.PI/2;g.fillStyle(Phaser.Display.Color.HexStringToColor(colors[color]).color).fillCircle(x+Math.cos(a)*r*.55,y+Math.sin(a)*r*.55,r*.43);g.lineStyle(2,0xfff7df).strokeCircle(x+Math.cos(a)*r*.55,y+Math.sin(a)*r*.55,r*.43);}
+      g.fillStyle(0xffe49a).fillCircle(x,y,r*.33);
+    }
+    else {const n=shape==='triangle'?3:shape==='diamond'?4:10,points:Phaser.Types.Math.Vector2Like[]=[];
+      for(let i=0;i<n;i++){const angle=-Math.PI/2+i*Math.PI*2/n,rad=shape==='star'&&i%2?r*0.48:r;points.push({x:x+Math.cos(angle)*rad,y:y+Math.sin(angle)*rad});}
+      g.fillPoints(points,true);g.strokePoints(points,true);
+    }
+  }
 }
-function showFinal(): void {
-  if (!engine) return; const s=engine.stats;
-  const section=document.createElement('section'); section.className='overlay final';
-  section.innerHTML=`<h1>✨ ${strings.finish}</h1><p>Игра завершилась спокойно.</p><h2>Для взрослого</h2><p>Самостоятельные верные выборы: ${s.independentCorrect}<br>Неверные выборы: ${s.wrong}<br>Подсказки: ${s.hints}<br>Автоматические шаги: ${s.automatic}<br>Всего выборов: ${s.selections}<br>Время: ${Math.round(((s.endedAt??now())-s.startedAt)/1000)} с</p><button id="again">Начать заново</button>`;
-  ui.append(section); section.querySelector<HTMLButtonElement>('#again')!.onclick=()=>{section.remove(); renderSetup();};
-}
-window.addEventListener('keydown', e => { if (e.key==='Escape') { e.preventDefault(); if (panelOpen) document.querySelector<HTMLButtonElement>('#close')?.click(); else openPanel(); } if ((e.key===' ' || e.key==='Enter') && settings.source==='switch' && !panelOpen) { e.preventDefault(); selectSwitch(); } });
-new Phaser.Game({type: Phaser.AUTO, parent:'game', backgroundColor:'#173c46', scale:{mode:Phaser.Scale.RESIZE,width:innerWidth,height:innerHeight}, scene:[ForestScene], render:{antialias:true}, input:{activePointers:3}});
-void activeScene;
+window.addEventListener('keydown',event=>{
+  if(event.key==='Escape'){event.preventDefault();if(panelOpen)ui.querySelector<HTMLButtonElement>('#resume')?.click();else openPanel();}
+  if((event.key===' '||event.key==='Enter')&&settings.source==='switch'&&mode==='playing'){event.preventDefault();selectSwitch();}
+});
+new Phaser.Game({type:Phaser.AUTO,parent:'game',backgroundColor:'#18313c',scale:{mode:Phaser.Scale.RESIZE,width:innerWidth,height:innerHeight},scene:[ForestScene],render:{antialias:true},input:{activePointers:3}});
 renderSetup();

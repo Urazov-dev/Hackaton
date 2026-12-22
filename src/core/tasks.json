@@ -1,12 +1,4 @@
-[
-  {"id":"lamp1","kind":"lamp","answer":"lamp","choices":["lamp","leaf","star"]},
-  {"id":"lamp2","kind":"lamp","answer":"lamp","choices":["leaf","lamp","star"]},
-  {"id":"lamp3","kind":"lamp","answer":"lamp","choices":["star","leaf","lamp"]},
-  {"id":"lamp4","kind":"lamp","answer":"lamp","choices":["lamp","star","leaf"]},
-  {"id":"lamp5","kind":"lamp","answer":"lamp","choices":["leaf","star","lamp"]},
-  {"id":"red1","kind":"color","answer":"red","choices":["red","blue","yellow"]},
-  {"id":"blue1","kind":"color","answer":"blue","choices":["red","blue","yellow"]},
-  {"id":"yellow1","kind":"color","answer":"yellow","choices":["yellow","red","blue"]},
-  {"id":"red2","kind":"color","answer":"red","choices":["blue","yellow","red"]},
-  {"id":"blue2","kind":"color","answer":"blue","choices":["yellow","blue","red"]}
-]
+{
+  "shapes": ["apple", "circle", "pear", "square", "flower", "triangle", "mushroom", "star", "oval", "diamond"],
+  "colors": ["red", "blue", "yellow", "green", "purple"]
+}
