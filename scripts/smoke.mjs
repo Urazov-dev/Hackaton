@@ -1,6 +1,6 @@
 import {spawn} from 'node:child_process';
 import {setTimeout as delay} from 'node:timers/promises';
-import {mkdir} from 'node:fs/promises';
+import {mkdir,writeFile} from 'node:fs/promises';
 import {chromium} from 'playwright';
 const port=4179,base=`http://127.0.0.1:${port}`;
 const server=spawn('npm',['run','preview','--','--host','127.0.0.1','--port',String(port),'--strictPort'],{stdio:'ignore'});
@@ -16,14 +16,30 @@ async function begin(page,profile='learning'){
   if(profile==='movement')await page.locator('#profile').selectOption('movement');
   await page.getByRole('button',{name:'Start learning'}).click();
 }
-async function nextRound(page){
+async function nextRound(page,capturePrefix=''){
   const old=await page.locator('#caption svg').getAttribute('data-task-id');
-  const size=page.viewportSize(),x=Math.round(size.width*.25),y=Math.round(size.height*.68);
-  await page.touchscreen.tap(x,y);await delay(1350);
-  if(await page.locator('#caption svg').getAttribute('data-task-id')===old){await page.touchscreen.tap(x,y);await delay(1350);}
-  if(await page.locator('#caption svg').getAttribute('data-task-id')===old){await page.touchscreen.tap(Math.round(size.width*.5),y);await delay(1350);}
-  const current=await page.locator('#caption svg').getAttribute('data-task-id');
-  if(current===old)throw new Error(`Touch targets did not advance ${old} at ${size.width}x${size.height}`);
+  const size=page.viewportSize(),y=Math.round(size.height*.5);
+  const before=capturePrefix==='desktop'?await page.screenshot():null;
+  for(const fraction of [.34,.70,.34]){
+    await page.touchscreen.tap(Math.round(size.width*fraction),y);
+    await delay(420);const during=capturePrefix==='desktop'||process.env.CAPTURE_SCREENSHOTS==='1'?await page.screenshot():null;
+    await delay(850);
+    if(await page.locator('#caption svg').getAttribute('data-task-id')!==old){
+      if(capturePrefix&&process.env.CAPTURE_SCREENSHOTS==='1'){await writeFile(`docs/screenshots/${capturePrefix}-during-selection.png`,during);await page.screenshot({path:`docs/screenshots/${capturePrefix}-after-selection.png`});}
+      if(before&&during){
+        const changed=await page.evaluate(async([a,b])=>{
+          const decode=async(base64)=>{const image=new Image();image.src=`data:image/png;base64,${base64}`;await image.decode();const canvas=document.createElement('canvas');canvas.width=image.width;canvas.height=image.height;const ctx=canvas.getContext('2d');ctx.drawImage(image,0,0);return ctx.getImageData(0,0,image.width,image.height).data;};
+          const first=await decode(a),second=await decode(b),w=innerWidth,h=innerHeight,scale=Math.min(w/1344,h/756),pathY=(h-756*scale)/2+620*scale;
+          let pixels=0;for(let yy=Math.max(0,Math.floor(pathY-65*scale));yy<Math.min(h,Math.ceil(pathY+55*scale));yy++)for(let xx=0;xx<w;xx++){const i=(yy*w+xx)*4;if(Math.abs(first[i]-second[i])+Math.abs(first[i+1]-second[i+1])+Math.abs(first[i+2]-second[i+2])>90)pixels++;}
+          return pixels;
+        },[before.toString('base64'),during.toString('base64')]);
+        if(changed<250)throw new Error(`Bear path did not visibly change during selection (${changed} pixels)`);
+        console.log(`Desktop path movement: ${changed} changed pixels in the path band.`);
+      }
+      return;
+    }
+  }
+  throw new Error(`Touch targets did not advance ${old} at ${size.width}x${size.height}`);
 }
 async function english(page){if(await page.evaluate(()=>/[А-Яа-яЁё]/.test(document.body.innerText)))throw new Error('Cyrillic text remains in game UI');}
 try{
@@ -44,8 +60,8 @@ try{
   if(process.env.CAPTURE_SCREENSHOTS==='1')await mkdir('docs/screenshots',{recursive:true});
   for(const [name,width,height] of views){
     await page.setViewportSize({width,height});await delay(200);
-    if(process.env.CAPTURE_SCREENSHOTS==='1')await page.screenshot({path:`docs/screenshots/${name}.png`});
-    await nextRound(page);await english(page);
+    if(process.env.CAPTURE_SCREENSHOTS==='1')await page.screenshot({path:`docs/screenshots/${name}-before-selection.png`});
+    await nextRound(page,name);await english(page);
   }
   await nextRound(page);
   if(await page.evaluate(()=>window.__speechCalls)!==0)throw new Error('Speech used with no local English voice');
@@ -53,6 +69,7 @@ try{
   if(String(stored)!=='svetlyachok-settings')throw new Error(`Session data was stored: ${stored}`);
   if(await page.locator('.final').count()!==0)throw new Error('Finite finale remains');
   await page.keyboard.press('Escape');await page.getByRole('heading',{name:'Adult pause and settings'}).waitFor();
+  if(!await page.getByRole('button',{name:'Restart calibration'}).isVisible())throw new Error('Adult panel has no recalibration action');
   const before=await page.locator('#caption svg').getAttribute('data-task-id');await delay(500);
   if(await page.locator('#caption svg').getAttribute('data-task-id')!==before)throw new Error('Round changed during adult pause');
   await page.locator('#dwell').fill('8000');await page.locator('#source').selectOption('switch');await page.getByRole('button',{name:'Resume'}).click();
@@ -62,7 +79,7 @@ try{
   // Insecure origin is explained before asking for camera access.
   const insecure=await browser.newPage();watch(insecure);
   await insecure.addInitScript(()=>{Object.defineProperty(window,'isSecureContext',{configurable:true,value:false});});
-  await begin(insecure,'movement');await insecure.getByText(/Camera needs HTTPS or localhost/).waitFor();await insecure.getByRole('button',{name:'Skip gaze setup'}).click();await insecure.locator('#switch-button:visible').waitFor();await english(insecure);await insecure.close();
+  await begin(insecure,'movement');await insecure.getByText(/Camera needs HTTPS or localhost/).waitFor();await insecure.getByRole('button',{name:'Skip for now'}).click();await insecure.locator('#switch-button:visible').waitFor();await english(insecure);await insecure.close();
   // A denied camera and an unavailable camera show explicit fallback paths.
   const denied=await browser.newPage();watch(denied);
   await denied.addInitScript(()=>{navigator.mediaDevices.getUserMedia=()=>Promise.reject(new DOMException('Permission denied','NotAllowedError'));});
@@ -78,14 +95,30 @@ try{
   await cameraPage.getByRole('heading',{name:'Collect gaze measurements'}).waitFor({timeout:20000});
   await cameraPage.getByText(/Camera: ready/).waitFor();await cameraPage.getByText(/Step: collect LEFT/).waitFor();
   await cameraPage.getByRole('heading',{name:'Measurement needs attention'}).waitFor({timeout:10000});
+  await cameraPage.getByText(/Not enough stable measurements|Face not detected/).waitFor();
+  if(process.env.CAPTURE_SCREENSHOTS==='1')await cameraPage.screenshot({path:'docs/screenshots/calibration-failed.png'});
   await cameraPage.getByRole('button',{name:'Repeat this point'}).click();
   await cameraPage.getByRole('heading',{name:'Collect gaze measurements'}).waitFor();
-  await cameraPage.getByRole('button',{name:'Skip gaze setup'}).click();await cameraPage.locator('#switch-button:visible').waitFor();await camera.close();
+  await cameraPage.getByRole('heading',{name:'Measurement needs attention'}).waitFor({timeout:10000});
+  await cameraPage.getByRole('button',{name:'Repeat this point'}).click();
+  await cameraPage.getByRole('heading',{name:'Collect gaze measurements'}).waitFor();
+  await cameraPage.getByRole('heading',{name:'Measurement needs attention'}).waitFor({timeout:10000});
+  await cameraPage.getByText(/Point repeats are used up/).waitFor();
+  if(await cameraPage.getByRole('button',{name:'Repeat this point'}).count())throw new Error('Repeat button remains after retry limit');
+  await cameraPage.getByRole('button',{name:'Restart calibration'}).focus();await cameraPage.keyboard.press('Enter');
+  await cameraPage.getByRole('heading',{name:'Get ready for gaze'}).waitFor();
+  await cameraPage.getByRole('button',{name:'Continue to camera'}).click();
+  await cameraPage.getByRole('heading',{name:'Collect gaze measurements'}).waitFor({timeout:20000});
+  await cameraPage.getByRole('button',{name:'Skip for now'}).click();await cameraPage.locator('#switch-button:visible').waitFor();
+  await cameraPage.keyboard.press('Escape');await cameraPage.getByRole('button',{name:'Restart calibration'}).click();
+  await cameraPage.getByRole('heading',{name:'Get ready for gaze'}).waitFor();
+  await cameraPage.getByRole('button',{name:'Use touch / mouse'}).click();await cameraPage.locator('#caption svg').waitFor();await camera.close();
   const broken=await browser.newContext({permissions:['camera']});const brokenPage=await broken.newPage();watch(brokenPage,true);
   await brokenPage.route('**/models/face_landmarker.task',route=>route.abort());await begin(brokenPage,'movement');
   await brokenPage.getByRole('button',{name:'Continue to camera'}).click();
   await brokenPage.getByRole('heading',{name:'Gaze is unavailable'}).waitFor({timeout:20000});
-  await brokenPage.getByText(/Local model or WASM could not load/).waitFor();await broken.close();
+  await brokenPage.getByText(/Local model or WASM could not load/).waitFor();
+  await brokenPage.getByRole('button',{name:'Restart calibration'}).click();await brokenPage.getByRole('heading',{name:'Get ready for gaze'}).waitFor();await broken.close();
   const brokenWasm=await browser.newContext({permissions:['camera']});const wasmPage=await brokenWasm.newPage();watch(wasmPage,true);
   await wasmPage.route('**/wasm/vision_wasm_internal.wasm',route=>route.abort());await begin(wasmPage,'movement');
   await wasmPage.getByRole('button',{name:'Continue to camera'}).click();

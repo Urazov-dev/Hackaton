@@ -51,6 +51,17 @@ describe('continuous educational rounds',()=>{
     const generator=new RoundGenerator(12);let prior=-1;
     for(let i=0;i<30;i++){const task=generator.next(2),slot=task.choices.indexOf(task.answer);if(prior>=0)expect(slot).not.toBe(prior);prior=slot;}
   });
+  it('includes recognizable objects alongside geometry during continuous learning',()=>{
+    const game=new GameEngine(defaults('movement'),0,31),seen=new Set<string>();
+    for(let i=0;i<40;i++){
+      seen.add(game.task.request.shape);
+      expect(game.visibleChoices).toContain(game.task.answer);
+      game.select(game.task.answer,i*2000);game.tick(i*2000+1200);
+      expect(game.phase).toBe('playing');
+    }
+    for(const item of ['apple','pear','mushroom','flower','circle','square'])expect(seen.has(item)).toBe(true);
+    expect(game.stats.rounds).toBe(40);
+  });
 });
 describe('slow input and migration',()=>{
   it.each([3000,8000])('requires readiness and %i ms dwell with a 1200 ms cooldown',duration=>{

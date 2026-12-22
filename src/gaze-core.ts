@@ -42,6 +42,7 @@ export class GazePipeline {
   private frameId=0; private filter:GazeFilter|null=null;
   state:Observation={frameId:0,at:0,fresh:false,face:false,raw:null,zone:null,quality:'stale',message:'Waiting for camera frames'};
   setCalibration(result:CalibrationResult):void { this.filter=new GazeFilter(result.centers); this.resetSignal(); }
+  resetAll():void {this.filter=null;this.lastVideoTime=-1;this.lastFreshAt=-Infinity;this.lastFaceAt=-Infinity;this.frameId=0;this.resetSignal();this.state={frameId:0,at:0,fresh:false,face:false,raw:null,zone:null,quality:'stale',message:'Waiting for camera frames'};}
   resetSignal():void { this.lastRaw=null;this.lastNose=null;this.filter?.reset();this.state={...this.state,raw:null,zone:null}; }
   ingest(videoTime:number,landmarks:Point[]|null,now:number):Observation {
     if(!Number.isFinite(videoTime) || videoTime<=this.lastVideoTime) return this.tick(now);
@@ -69,8 +70,10 @@ export class GazePipeline {
   }
 }
 export type CalibrationPhase='collect'|'validate'|'failed'|'complete'|'skipped';
+export type CalibrationFailure='face'|'unstable'|'overlap'|'order'|'validation';
 export class CalibrationFlow {
   phase:CalibrationPhase='collect'; step=0; retries=0; message='Look at the large LEFT target'; result:CalibrationResult|null=null;
+  failureKind:CalibrationFailure|null=null;
   private samples:number[][]=[[],[],[]]; private checks:number[][]=[[],[],[]]; private candidate:CalibrationResult|null=null;
   private started:number; private lastFrameId=0; private lastValidAt:number|null=null; private validMs=0; private failedFrom:'collect'|'validate'='collect';
   constructor(now:number) {this.started=now;}
@@ -82,7 +85,7 @@ export class CalibrationFlow {
   feed(obs:Observation,now:number):void {
     if(this.phase!=='collect' && this.phase!=='validate') return;
     const collecting=this.phase==='collect', maxWall=collecting?7000:6000, settle=collecting?1500:1000, required=collecting?3000:2500, minCount=collecting?30:20;
-    if(now-this.started>maxWall) {this.fail(this.phase,'Not enough stable, fresh measurements. Repeat this point or choose another input.');return;}
+    if(now-this.started>maxWall) {this.fail(this.phase,obs.quality==='no-face'?'face':'unstable');return;}
     if(now-this.started<settle) return;
     if(obs.quality!=='good' || obs.raw===null) {this.lastValidAt=null;return;}
     if(!obs.fresh || obs.frameId<=this.lastFrameId) return;
@@ -95,30 +98,41 @@ export class CalibrationFlow {
   }
   private finishCollection(now:number):void {
     const check=qualityOf(this.samples[this.step]);
-    if(check.sd>0.055) {this.fail('collect','Measurements varied too much. Keep your head steady and retry.');return;}
+    if(check.sd>0.055) {this.fail('collect','unstable');return;}
     if(this.step<2) {this.step++;this.resetStep(now);return;}
     const candidate=validateCenters(this.samples);
-    if(!candidate.ok) {this.step=candidate.step;this.fail('collect',candidate.reason);return;}
+    if(!candidate.ok) {this.step=candidate.step;this.fail('collect',candidate.reason.includes('order')?'order':candidate.reason.includes('variable')||candidate.reason.includes('Too few')?'unstable':'overlap');return;}
     this.candidate=candidate.result;this.phase='validate';this.step=0;this.resetStep(now);
   }
   private finishValidation(now:number):void {
     const values=this.checks[this.step], candidate=this.candidate!;
     const {mean,sd}=qualityOf(values);
     const classified=values.filter(v=>nearestZone(v,candidate.centers)===this.step).length/values.length;
-    if(sd>0.055 || Math.abs(mean-candidate.centers[this.step])>0.07 || classified<0.85) {this.fail('validate','Check did not match this target. Repeat this check or choose another input.');return;}
+    if(sd>0.055 || Math.abs(mean-candidate.centers[this.step])>0.07 || classified<0.85) {this.fail('validate','validation');return;}
     if(this.step<2) {this.step++;this.resetStep(now);return;}
     this.result={centers:[...candidate.centers],mirrored:candidate.mirrored};this.phase='complete';this.message='All three gaze zones checked. Ready to play.';
   }
-  private fail(from:'collect'|'validate',message:string):void {this.failedFrom=from;this.phase='failed';this.message=message;this.result=null;}
+  private fail(from:'collect'|'validate',kind:CalibrationFailure):void {
+    this.failedFrom=from;this.phase='failed';this.failureKind=kind;this.result=null;
+    this.message=kind==='face'?'Face not detected. Move into the camera frame and use soft light, then repeat this point or restart calibration.'
+      :kind==='unstable'?'Not enough stable measurements. Hold your eyes on the highlighted target without turning your head, then repeat this point or restart calibration.'
+      :kind==='overlap'?'Gaze zones overlap. Look at each highlighted target with your eyes, then repeat this point or restart calibration.'
+      :kind==='order'?'Gaze zones are out of order. Keep the camera still and repeat this point or restart calibration.'
+      :'Validation did not match this target. Hold your eyes on the highlighted target, then repeat this point or restart calibration.';
+  }
   retry(now:number):boolean {
     if(!this.canRetry)return false;
-    this.retries++;this.phase=this.failedFrom;
-    (this.phase==='collect'?this.samples:this.checks)[this.step]=[];
-    if(this.phase==='collect')this.candidate=null;
-    this.resetStep(now);return true;
+    this.retries++;this.phase=this.failedFrom;this.failureKind=null;
+    if(this.phase==='collect'){
+      for(let i=this.step;i<3;i++)this.samples[i]=[];
+      this.checks=[[],[],[]];this.candidate=null;
+    } else this.checks[this.step]=[];
+    this.resetStep(now,true);return true;
   }
   skip():void {this.phase='skipped';this.result=null;this.message='Calibration skipped. Choose touch or one button.';}
-  private resetStep(now:number):void {this.started=now;this.lastFrameId=0;this.lastValidAt=null;this.validMs=0;this.message=`Look at the large ${this.targetName} target`;}
+  restart(now:number):void {this.phase='collect';this.step=0;this.retries=0;this.result=null;this.candidate=null;this.samples=[[],[],[]];this.checks=[[],[],[]];this.failureKind=null;this.resetStep(now);}
+  settlingAt(now:number):boolean {return (this.phase==='collect'||this.phase==='validate') && now-this.started < (this.phase==='collect'?1500:1000);}
+  private resetStep(now:number,preserveRetries=false):void {this.started=now;this.lastFrameId=0;this.lastValidAt=null;this.validMs=0;if(!preserveRetries)this.retries=0;this.message=`Look at the large ${this.targetName} target. Keep your head still while the target is highlighted.`;}
 }
 function qualityOf(values:number[]):{mean:number;sd:number} {
   const mean=values.reduce((a,b)=>a+b,0)/values.length;

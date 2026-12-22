@@ -1,4 +1,4 @@
 {
-  "shapes": ["circle", "square", "triangle", "star", "oval", "diamond"],
+  "shapes": ["apple", "circle", "pear", "square", "flower", "triangle", "mushroom", "star", "oval", "diamond"],
   "colors": ["red", "blue", "yellow", "green", "purple"]
 }

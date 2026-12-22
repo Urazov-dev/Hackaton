@@ -1,4 +1,4 @@
-import {describe,expect,it} from 'vitest';
+import {describe,expect,it,vi} from 'vitest';
 import {GazePipeline,GazeFilter,CalibrationFlow,cameraPreflight,normalizedHorizontalGaze,validateCenters,type Point,type Observation} from '../src/gaze-core';
 import {GameEngine} from '../src/core/engine';
 import {defaults} from '../src/core/settings';
@@ -55,6 +55,18 @@ describe('camera measurements and signal handling',()=>{
     const result=tracker.read(100);
     expect(result.quality).toBe('error');expect(result.message).toMatch(/Face detection stopped/);expect(tracker.state).toBe('error');
   });
+  it('stops a late camera stream after calibration is cancelled',async()=>{
+    let resolveStream!:(stream:MediaStream)=>void;
+    const stop=vi.fn();
+    const pending=new Promise<MediaStream>(resolve=>{resolveStream=resolve;});
+    vi.stubGlobal('isSecureContext',true);
+    vi.stubGlobal('navigator',{mediaDevices:{getUserMedia:()=>pending}});
+    const tracker=new GazeTracker(),started=tracker.start();
+    tracker.stop();await started;
+    resolveStream({getTracks:()=>[{stop}]} as unknown as MediaStream);
+    await Promise.resolve();expect(stop).toHaveBeenCalledTimes(1);expect(tracker.state).toBe('off');
+    vi.unstubAllGlobals();
+  });
 });
 describe('calibration and separate three-zone check',()=>{
   it('rejects too few, equal, swapped, inseparable and variable groups before installing centers',()=>{
@@ -85,6 +97,35 @@ describe('calibration and separate three-zone check',()=>{
     expect(flow.phase).toBe('complete');expect(flow.result).not.toBeNull();
   });
   it('skip never claims calibration success',()=>{const flow=new CalibrationFlow(0);flow.skip();expect(flow.phase).toBe('skipped');expect(flow.result).toBeNull();});
+  it('explains observed face and stability failures, exhausts point repeats, then fully restarts',()=>{
+    const flow=new CalibrationFlow(0);
+    flow.feed({...observation(1,7100,.3,'no-face'),face:false,raw:null},7100);
+    expect(flow.phase).toBe('failed');expect(flow.failureKind).toBe('face');expect(flow.message).toMatch(/Move into the camera frame/);
+    expect(flow.retry(7200)).toBe(true);
+    flow.feed(observation(2,14300,.3),14300);expect(flow.failureKind).toBe('unstable');
+    expect(flow.retry(14400)).toBe(true);
+    flow.feed(observation(3,21500,.3),21500);expect(flow.canRetry).toBe(false);expect(flow.retry(21600)).toBe(false);
+    flow.restart(22000);
+    expect(flow.phase).toBe('collect');expect(flow.step).toBe(0);expect(flow.retries).toBe(0);expect(flow.result).toBeNull();expect(flow.sampleCount).toBe(0);
+    const clock={at:22000,frame:3};collect(flow,clock,[.25,.5,.75]);expect(flow.phase).toBe('validate');
+    flow.skip();expect(flow.phase).toBe('skipped');flow.restart(clock.at+100);
+    expect(flow.phase).toBe('collect');expect(flow.sampleCount).toBe(0);expect(flow.result).toBeNull();
+  });
+  it('clears committed centers, stale frames and hysteresis on full pipeline reset',()=>{
+    const pipeline=new GazePipeline();pipeline.setCalibration({centers:[.25,.5,.75],mirrored:false});
+    expect(pipeline.ingest(.1,points(.25),100).zone).toBe(0);
+    pipeline.resetAll();expect(pipeline.state.zone).toBeNull();expect(pipeline.state.raw).toBeNull();
+    expect(pipeline.ingest(.1,points(.75),200).zone).toBeNull();
+  });
+  it('classifies observed overlap, out-of-order zones and validation mismatch without success',()=>{
+    const equal=new CalibrationFlow(0),a={at:0,frame:0};collect(equal,a,[.5,.5,.5]);
+    expect(equal.phase).toBe('failed');expect(equal.failureKind).toBe('overlap');expect(equal.result).toBeNull();
+    const swapped=new CalibrationFlow(0),b={at:0,frame:0};collect(swapped,b,[.25,.75,.5]);
+    expect(swapped.phase).toBe('failed');expect(swapped.failureKind).toBe('order');
+    const mismatch=new CalibrationFlow(0),c={at:0,frame:0};collect(mismatch,c,[.25,.5,.75]);
+    expect(mismatch.phase).toBe('validate');feedStep(mismatch,c,.75);
+    expect(mismatch.phase).toBe('failed');expect(mismatch.failureKind).toBe('validation');expect(mismatch.result).toBeNull();
+  });
 });
 describe('zone to input to answer',()=>{
   it('selects only after a fresh calibrated zone holds through readiness and dwell',()=>{

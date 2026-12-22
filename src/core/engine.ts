@@ -1,6 +1,6 @@
 import catalog from './tasks.json';
 import type {Settings} from './settings';
-export type Shape = 'circle'|'square'|'triangle'|'star'|'oval'|'diamond';
+export type Shape = 'circle'|'square'|'triangle'|'star'|'oval'|'diamond'|'apple'|'pear'|'mushroom'|'flower';
 export type Color = 'red'|'blue'|'yellow'|'green'|'purple';
 export type Phase = 'playing'|'transition'|'paused'|'exited';
 export interface Task { id: string; kind: 'education'; request: {shape: Shape; color: Color}; answer: string; choices: string[] }
@@ -9,13 +9,17 @@ export const colors: Record<Color,string> = {red:'#ed8177',blue:'#83b9dc',yellow
 export const itemId = (shape: Shape, color: Color) => `${color}-${shape}`;
 export function parseItem(id: string): {shape: Shape; color: Color} { const [color,shape]=id.split('-'); return {shape:shape as Shape,color:color as Color}; }
 export class RoundGenerator {
-  private state: number; private previous: Task | null = null; private previousPosition = -1; private count = 0;
-  constructor(seed = 123456789) { this.state = seed >>> 0 || 1; }
+  private state: number; private previous: Task | null = null; private previousPosition = -1; private count = 0; private shapeOrder:Shape[];
+  constructor(seed = 123456789) {
+    this.state = seed >>> 0 || 1;
+    this.shapeOrder=[...(catalog.shapes as Shape[])];
+    for(let i=this.shapeOrder.length-1;i>0;i--){const j=Math.floor(this.random()*(i+1));[this.shapeOrder[i],this.shapeOrder[j]]=[this.shapeOrder[j],this.shapeOrder[i]];}
+  }
   private random(): number { this.state = (Math.imul(1664525,this.state) + 1013904223) >>> 0; return this.state / 4294967296; }
   private pick<T>(items: T[]): T { return items[Math.floor(this.random()*items.length)]; }
   next(targetCount: 2|3): Task {
     const shapes = catalog.shapes as Shape[], palette = catalog.colors as Color[];
-    const shape = this.pick(shapes.filter(s => s !== this.previous?.request.shape));
+    const shape = this.shapeOrder[this.count%this.shapeOrder.length];
     const color = this.pick(palette.filter(c => c !== this.previous?.request.color));
     const answer = itemId(shape,color);
     const otherShape = this.pick(shapes.filter(s => s !== shape));
@@ -63,7 +67,7 @@ export class GameEngine {
       else if (this.hintStage === 0 && this.wrongThisTask === 0) this.stats.independent++;
       else this.stats.helped++;
       this.stats.rounds++;
-      this.phase = 'transition'; this.transitionUntil = now + Math.max(500,900/this.settings.speed);
+      this.phase = 'transition'; this.transitionUntil = now + Math.max(950,950/this.settings.speed);
       return;
     }
     this.lastSelection = 'wrong'; this.lastWrongChoice = choice; this.lastWrongAt = now; this.stats.wrong++; this.wrongThisTask++;

@@ -4,7 +4,7 @@ body{margin:0;min-width:280px}
 #game{position:fixed;inset:0}
 canvas{display:block}
 #ui{position:relative;z-index:2}
-.overlay{position:fixed;z-index:10;left:50%;top:50%;transform:translate(-50%,-50%);width:min(94vw,680px);max-height:94dvh;overflow:auto;padding:1.25rem 1.5rem;border:3px solid #c1dbbd;border-radius:23px;background:#183b3aed;box-shadow:0 12px 50px #0a2020cc;text-align:center}
+.overlay{position:fixed;z-index:10;left:50%;top:50%;transform:translate(-50%,-50%);width:min(94vw,680px);max-height:94dvh;overflow:auto;padding:1.25rem 1.5rem;border:3px solid #c1dbbd;border-radius:23px;background:#183b3a;box-shadow:0 12px 50px #0a2020cc;text-align:center}
 .overlay h1{font-size:clamp(1.8rem,5vw,3rem);margin:.2rem 0 1rem}
 .overlay h2{font-size:clamp(1.25rem,3vw,1.8rem);margin:.2rem 0 .7rem}
 .overlay p{line-height:1.4}
