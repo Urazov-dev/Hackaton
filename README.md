@@ -1,10 +1,10 @@
-# Светлячок
+# Lumi's Forest (Svetlyachok v2)
 
-Небольшое локальное веб демо на TypeScript, Vite и Phaser 3. Луми зажигает пять фонарей, затем помогает мишке выбрать предмет по цвету в пяти заданиях. Счёта и проигрыша нет: подсказки и автоматические шаги доводят игру до спокойного финала даже без действий.
+An English, continuous shape-and-color learning prototype built with TypeScript, Vite and Phaser 3. Give Bear the requested item. Each round has one correct color **and** shape, plus distractors. There is no score, failure state or automatic finale. The adult chooses when to pause or exit.
 
-## Запуск
+## Run
 
-Требуется Node.js 20.19+ и npm. В корне репозитория:
+Node.js 20.19+ and npm are required.
 
 ```sh
 npm ci
@@ -13,26 +13,32 @@ npm test
 npm run preview
 ```
 
-Откройте адрес, который напечатает Vite (обычно `http://localhost:4173`). Для разработки — `npm run dev`. Сборка уже включена в `dist/` этой ветки и не требует сервера приложений.
+Open the local URL printed by Vite (usually `http://localhost:4173`). Development server: `npm run dev`. The committed `dist/` is a static build with the exact user-supplied background, local model and WASM. For the browser check, first run `npx playwright install chromium`, then `npm run test:browser`.
 
-## Управление
+## Play and adult controls
 
-Взрослый выбирает профиль «Обучение» (касание/мышь, две цели, ранние подсказки) или «Движение» (взгляд, три цели). В панели взрослого можно независимо изменить источник ввода, удержание 500–3000 мс, число целей 2/3, скорость, громкость и спокойный режим. Панель открывается Esc или удержанием ⚙ в правом верхнем углу три секунды. Настройки сохраняются только в `localStorage` браузера.
+The Learning profile starts with touch/mouse, two targets and earlier help. Movement starts with experimental gaze and three targets; one-button control is available. Press Esc or hold ⚙ for three seconds to pause and open adult settings. There you can resume, exit, change input, choose 2/3 targets, set speed/volume/calm mode and set dwell from 3000 to 8000 ms. Settings alone are saved in `localStorage`; old shorter dwell settings are clamped to 3000 ms.
 
-- Касание выбирает цель сразу. Мышь выбирает после удержания курсора. Удержание курсора или взгляда постепенно заполняет кольцо; при уходе прогресс убывает. После выбора действует пауза 800 мс.
-- Одна кнопка перебирает цели. Нажмите «Выбрать», пробел или Enter, когда подсвечена нужная цель. Скорость настройки меняет и скорость перебора.
-- Взгляд экспериментален: после отдельного объяснения и разрешения на камеру следите за Луми слева, в центре и справа до 20 секунд. Можно повторить или пропустить. При отказе или неудаче включается одна кнопка; ввод можно сменить в панели. Если лицо пропадает, выбор взглядом останавливается и появляется предложение сменить ввод. Подсказки и автоматическое прохождение продолжаются.
+Touch selects immediately, subject to a 1200 ms cooldown. Mouse hover and gaze show readiness after 1000 ms, then a ring fills until the chosen dwell duration. Moving to another target, losing gaze, changing mode or starting a new round clears dwell progress. One-button control cycles targets; press Choose, Space or Enter. The first wrong choice gently shakes and highlights the answer; the second leaves only the answer. There is no error sound or penalty. Help repeats the visual instruction, highlights the answer, then advances after prolonged inactivity. Automatic steps are counted separately and never shown as independent success.
 
-Первый неверный выбор мягко качает выбранный предмет и подсвечивает верный, второй оставляет только верный предмет. При бездействии профиль «Движение» даёт подсказки через 10 и 20 секунд и выполняет шаг через 40; «Обучение» — через 6, 12 и 25 секунд. Ошибки не сбрасывают крайний срок автоматического шага. Финальный экран показывает взрослому самостоятельные верные выборы, ошибки, подсказки, автоматические шаги, все выборы и время. «Начать заново» создаёт новую статистику.
+The adult pause panel shows memory-only session counts for rounds, independent choices, helped choices, automatic steps, wrong choices, hints and total selections. Exiting discards the session counts.
 
-## Звук, приватность и доступность
+## Experimental gaze and privacy
 
-Подготовленных аудиофайлов нет. Игра использует `speechSynthesis` только если браузер сообщает о локальном русском голосе (`localService`). У каждого задания есть крупная картинка: Луми указывает на фонарь или медвежонок получает предмет нужной формы и цвета. При отсутствии безопасного локального голоса эта картинка остаётся основной инструкцией; читать текст не требуется, сетевой запрос за голосом не делается. При первой подсказке картинка мягко выделяется снова. Громкость влияет на локальную речь. Видео обрабатывается MediaPipe Face Landmarker на устройстве; модель и WASM лежат в локальной сборке. Видео не записывается и не сохраняется. Статистика сессии живёт только в памяти. В игре нет аналитики, рекламы, аккаунтов или запросов к сторонним доменам.
+Before camera permission, the preparation screen explains eye-level placement, face framing, soft light and eye movement without turning the head. It explains that video is processed on device, never recorded, saved or sent. No video preview is displayed. Camera access requires HTTPS or localhost. Permission denial, camera absence, local model/WASM failure and detector error show a local explanation and touch/one-button fallback.
 
-Цели занимают не менее 24% ширины поля при трёх вариантах или 30% при двух; зазор составляет 7% или 12%. Подписи дополняют разные формы и цвета. Нет вспышек, штрафов и звука ошибки. При `prefers-reduced-motion` спокойный режим включён сначала; взрослый может поменять его. Он убирает покачивание Луми и приглушает цвета.
+Collection uses large left, center and right targets. Each point allows 1.5 seconds to move gaze and about 3 seconds of valid fresh measurements, followed by a separate three-point check. The planned collection/check duration is about 25–40 seconds after preparation. Each step has a wall-time limit and at most two repeats; skip/fallback is available throughout and is never shown as successful gaze calibration. Camera, face, measurement quality, provisional/active zone and step are displayed locally. Face loss or stale/invalid data clears gaze selection and dwell; help timers continue during play, and the adult can switch input.
 
-## Проверка и ограничения
+The preliminary calibration thresholds are at least 30 collection frames, standard deviation at most 0.055 normalized eye-width units, adjacent-center separation at least 0.12, and one monotonic zone order (normal or mirrored). The separate check requires at least 20 frames per point, standard deviation at most 0.055, mean within 0.07 of the candidate center and at least 85% zone agreement. These values come from deterministic fixtures; they are **not** physically validated accuracy guarantees. A successful check installs centers only after all three points pass.
 
-Автоматически проверены логика десяти заданий, подсказки, автопрохождение без действий и после ошибок, разные источники ввода, удержание 500/1000/3000 мс, спад прогресса, пауза 800 мс, настройки и три зоны взгляда без калибровки. Выполняются `npm ci`, `npm run build`, `npm test`. Production файлы можно проверить через `npm run preview`. Дополнительный браузерный smoke тест: `npx playwright install chromium` и `npm run test:browser`. Он проверяет canvas, качание и подсветку после неверного касания, все десять картинок заданий и финал с отключённым локальным голосом, настройку, панель, отказ от камеры, одну кнопку, загрузку локальной модели и WASM с фиктивной камерой и отсутствие запросов к другим доменам.
+The preliminary live filter rejects invalid eye geometry, inter-eye disagreement above 0.35, head displacement above 0.045 of image width/height per frame, and raw gaze jumps above 0.28 eye widths per frame. These are conservative fixture-based quality gates, not a medical or physical validation. In two-target rounds, the center gaze zone selects nothing; left and right map to their corresponding targets.
 
-Реальный взгляд зависит от освещения, положения лица и камеры. Точность по пикселям не обещается. Проверка 30 попыток реальным человеком не проводилась; для неё откройте локальную сборку на ноутбуке с камерой, выполните калибровку и запишите число верных выборов из 30 при одинаковом освещении. Производительность с камерой 30 FPS на обычном ноутбуке не измерялась. Проверен только headless Chromium 161 с фиктивной камерой. Реальные Chrome/Edge на ноутбуке и Chrome на планшете не проверялись; эти проверки нужны перед использованием с детьми. Автоматические тесты не заменяют такую проверку. В текущей среде нет физической камеры и устройств для неё.
+Prepared audio files are unavailable. The game uses `speechSynthesis` only for a browser-reported local English voice (`localService`). A large color-and-shape pictogram remains visible for every round when no safe local voice is available. No network speech, analytics, account, advertising, external model URL or external runtime request is used. MediaPipe tasks-vision 0.10.35 was selected because its browser check made no external requests; the earlier 1.5.0 bundle attempted logging and was removed. Only settings persist in `localStorage`; video and session counts do not.
+
+## Scene and verification
+
+The exact user-provided `background.jpeg` is drawn by Phaser behind Bear, Lumi and large outlined target cards. It uses aspect-preserving cover, so the image may crop at the edges on tall screens while targets stay in viewport coordinates. Targets are at least 24% of viewport width with three options or 30% with two, with gaps of 7% or 12%. Stars and fireflies already present in the image do not animate. Calm/reduced-motion mode stops Lumi's bob and instruction motion. Original small foreground details remain static.
+
+`npm ci`, `npm run build` and `npm test` check the deterministic engine, input timing, migration and gaze fixtures. `npm run test:browser` checks English silent play, several rounds, touch hit targets on desktop/tablet/narrow viewports, camera denied/unavailable/insecure and model failure paths, fallback, console errors and local-only requests. Screenshots captured from headless Chromium are in `docs/screenshots/`.
+
+**Unverified with a real person/device:** gaze accuracy, 30 human attempts, camera-enabled FPS, actual laptop Chrome/Edge and tablet Chrome. The fake-camera/headless checks verify loading and UI behavior only. A later human check should record camera, browser, lighting, distance, calibration result, correct selections out of 30, and camera-on FPS; these numbers must not be inferred from synthetic tests.

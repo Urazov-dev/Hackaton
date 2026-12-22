@@ -1,7 +1,6 @@
 export const strings = {
-  title: 'Светлячок', setup: 'Настройка взрослого', start: 'Начать путешествие',
-  lamp: 'Помоги Луми зажечь фонарь',
-  red: 'Дай мишке красное яблоко', blue: 'Дай мишке синий круг', yellow: 'Дай мишке жёлтую звезду',
-  finish: 'Лес снова светится. Спасибо!', gazePrivacy: 'Камера обрабатывается только на этом устройстве. Видео не записывается и не отправляется.',
-  noFace: 'Лицо не видно. Можно сменить ввод в панели взрослого.',
+  title: "Lumi's Forest", setup: 'Adult setup', start: 'Start learning',
+  privacy: 'Camera frames are processed on this device only. They are not recorded, saved, or sent anywhere.',
+  noFace: 'Face not visible. Gaze selection is paused; help continues. You can change input.',
+  instruction: (color: string, shape: string) => `Give Bear the ${color} ${shape}.`,
 };

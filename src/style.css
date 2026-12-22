@@ -1,8 +1,42 @@
-:root{font-family:Arial,sans-serif;color:#f9f8e9;background:#173c46}*{box-sizing:border-box}body{margin:0}#game{position:fixed;inset:0}canvas{display:block}.overlay{position:fixed;z-index:10;left:50%;top:50%;transform:translate(-50%,-50%);width:min(92vw,560px);max-height:94vh;overflow:auto;padding:1.5rem 2rem;border:3px solid #accaa5;border-radius:24px;background:#234743;box-shadow:0 12px 50px #091e1dba;text-align:center}.overlay h1{font-size:clamp(1.8rem,5vw,3rem);margin:.3rem 0 1rem}.overlay h2{font-size:1.3rem}.overlay p{line-height:1.5}.small{font-size:.9rem;color:#d5e2d1}button,select,input{font:inherit}button{border:2px solid #f4e2a9;background:#e3cb78;color:#263c38;border-radius:16px;padding:.8rem 1.3rem;min-height:48px;cursor:pointer}button:hover,button:focus-visible{background:#fff0a9;outline:3px solid #fff}.setup button{font-size:1.2rem}.panel label{display:flex;justify-content:space-between;align-items:center;gap:1rem;margin:.8rem 0;text-align:left}.panel input[type=range]{width:42%}.panel select{max-width:55%}.actions{display:flex;gap:.5rem;justify-content:center;flex-wrap:wrap;margin-top:1rem}#adult-corner{position:fixed;z-index:4;top:0;right:0;width:64px;height:64px;display:grid;place-items:center;background:#2347439c;border-radius:0 0 0 18px;font-size:30px;touch-action:none;user-select:none}#caption{position:fixed;z-index:3;left:50%;top:3%;transform:translateX(-50%);width:min(80vw,720px);background:#183a38cc;border-radius:20px;padding:.7rem 1rem;text-align:center;font-size:clamp(1rem,3vw,1.6rem)}#switch-button{position:fixed;z-index:4;bottom:2%;left:50%;transform:translateX(-50%);min-width:160px}#face-warning{position:fixed;z-index:4;bottom:2%;left:2%;background:#284a46;padding:.6rem;border-radius:12px}.calibration{height:min(80vh,500px)}.cal-target{position:absolute;top:48%;font-size:4rem}.consent button{margin:.3rem}.final{width:min(92vw,540px)}[hidden]{display:none!important}
-#caption{display:flex;flex-direction:column;align-items:center;gap:.1rem;border:2px solid #a9c6aa}
-.instruction-svg{display:block;width:min(64vw,260px);height:clamp(72px,13vh,105px);flex:none}
-.instruction-text{line-height:1.25}
+:root{font-family:Arial,Helvetica,sans-serif;color:#fff9e8;background:#18313c}
+*{box-sizing:border-box}
+body{margin:0;min-width:280px}
+#game{position:fixed;inset:0}
+canvas{display:block}
+#ui{position:relative;z-index:2}
+.overlay{position:fixed;z-index:10;left:50%;top:50%;transform:translate(-50%,-50%);width:min(94vw,680px);max-height:94dvh;overflow:auto;padding:1.25rem 1.5rem;border:3px solid #c1dbbd;border-radius:23px;background:#183b3aed;box-shadow:0 12px 50px #0a2020cc;text-align:center}
+.overlay h1{font-size:clamp(1.8rem,5vw,3rem);margin:.2rem 0 1rem}
+.overlay h2{font-size:clamp(1.25rem,3vw,1.8rem);margin:.2rem 0 .7rem}
+.overlay p{line-height:1.4}
+.small{font-size:.9rem;color:#e1e9d8}
+button,select,input{font:inherit}
+button{border:2px solid #f9e6aa;background:#ead282;color:#203d37;border-radius:14px;padding:.65rem 1rem;min-height:48px;cursor:pointer}
+button:hover,button:focus-visible{background:#fff0b5;outline:3px solid #fff}
+label{display:flex;align-items:center;justify-content:space-between;gap:1rem;margin:.8rem 0;text-align:left}
+label select{max-width:70%}
+.panel input[type=range]{width:46%}
+.actions{display:flex;gap:.6rem;justify-content:center;flex-wrap:wrap;margin:.8rem 0}
+.notice{border:2px solid #ffe49a;border-radius:12px;padding:.65rem;background:#493e2e}
+#adult-corner{position:fixed;z-index:4;top:0;right:0;width:62px;height:62px;padding:0;display:grid;place-items:center;background:#183b3ab8;border-radius:0 0 0 18px;color:#fff9e8;font-size:29px;touch-action:none;user-select:none}
+#caption{position:fixed;z-index:3;left:50%;top:2%;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:.1rem;width:min(83vw,720px);padding:.45rem .8rem;border:2px solid #d1e4c5;border-radius:18px;background:#142f2de8;text-align:center;font-size:clamp(1rem,2.5vw,1.45rem)}
+.instruction-svg{display:block;width:min(56vw,250px);height:clamp(65px,11vh,95px);flex:none}
+.instruction-text{line-height:1.2}
 .instruction-remind{border-color:#ffe49a!important}
 .instruction-remind .instruction-svg{animation:instruction-reminder 800ms ease-in-out 1}
 .calm-mode .instruction-remind .instruction-svg{animation:none}
 @keyframes instruction-reminder{0%,100%{transform:scale(1)}50%{transform:scale(1.08)}}
+#switch-button{position:fixed;z-index:4;bottom:2%;left:50%;transform:translateX(-50%);min-width:160px}
+#face-warning{position:fixed;z-index:4;left:2%;bottom:2%;max-width:min(90vw,450px);padding:.7rem;border:2px solid #ffe49a;border-radius:12px;background:#193a39f0}
+#face-warning button{margin:.25rem}
+#gaze-diagnostics{position:fixed;z-index:4;left:1%;top:1%;max-width:240px;padding:.4rem .6rem;border-radius:9px;background:#183b3adf;font-size:.78rem;line-height:1.25}
+.gaze-status{border:1px solid #b8d0bd;border-radius:10px;padding:.55rem;margin:.7rem auto;background:#102e2dcc;font-size:.9rem}
+.prep-picture{width:min(100%,360px);height:125px}
+.calibration-targets{display:flex;gap:5%;justify-content:center;margin:1rem 0}
+.calibration-target{display:flex;flex-direction:column;align-items:center;justify-content:center;width:25%;min-height:100px;border:3px solid #a6c8b0;border-radius:16px;background:#214b46;color:#f7f2dd;font-weight:bold}
+.calibration-target.active{border-color:#ffe29b;background:#625d3e;transform:scale(1.05)}
+.target-orb{font-size:2rem;line-height:1.15}
+.progress-track{height:17px;border:2px solid #d2dfc5;border-radius:20px;overflow:hidden;background:#102d2c}
+#cal-progress{height:100%;width:0;background:#ffe29b;transition:width .1s linear}
+[hidden]{display:none!important}
+@media(max-width:600px){.overlay{padding:.8rem 1rem}.overlay p{margin:.5rem 0}#caption{width:92vw;top:1%;font-size:1rem}.instruction-svg{height:70px}#gaze-diagnostics{top:auto;bottom:1%;max-width:43vw;font-size:.65rem}.calibration-target{min-height:80px;font-size:.78rem}.target-orb{font-size:1.6rem}}
+@media(prefers-reduced-motion:reduce){.instruction-remind .instruction-svg{animation:none}#cal-progress{transition:none}}
